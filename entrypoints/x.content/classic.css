@@ -25,10 +25,8 @@ body {
 }
 
 /* ── Layout: one column ── */
-@media (min-width: 1000px) {
-  header[role='banner'] {
-    display: none !important;
-  }
+header[role='banner'] {
+  display: none !important;
 }
 main[role='main'] {
   align-items: center !important;
@@ -6415,8 +6413,22 @@ html[data-rx-route='settings']:not(#rx) section[aria-label='Section details'] a[
  * which is exactly where it is at 1112px, so nothing jumps as the window
  * is resized. The wide pages (chat, settings, analytics, calls) take what
  * is left of the window. */
-@media (min-width: 1000px) and (max-width: 1111px) {
+@media (min-width: 1000px) and (max-width: 1051px) {
   html:not(#rx) main[role='main'] {
+    align-items: flex-start !important;
+    padding-left: 236px !important;
+  }
+}
+@media (min-width: 1052px) and (max-width: 1111px) {
+  html:not([data-rx-width='narrow']):not(#rx) main[role='main'] {
+    align-items: flex-start !important;
+    padding-left: 236px !important;
+  }
+}
+@media (min-width: 1000px) and (max-width: 1111px) {
+  html[data-rx-route='chat']:not(#rx):not(#q) main[role='main'],
+  html[data-rx-route='settings']:not(#rx):not(#q) main[role='main'],
+  html[data-rx-wide]:not(#rx):not(#q) main[role='main'] {
     align-items: flex-start !important;
     padding-left: 236px !important;
   }

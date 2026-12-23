@@ -243,10 +243,8 @@ html[data-rx] main a:is([href$='/following'], [href$='/followers'], [href$='/ver
 
 /* ── 4. Layout: one column, nothing either side ────────────────────────────── */
 
-@media (min-width: 1000px) {
-  html:not([data-rx-route='chat']) [data-rx-navcol] {
-    display: none !important;
-  }
+html:not([data-rx-route='chat']) [data-rx-navcol] {
+  display: none !important;
 }
 
 /* ── 5. Noise, removed ─────────────────────────────────────────────────────── */

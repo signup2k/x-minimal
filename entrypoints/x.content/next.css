@@ -12,9 +12,23 @@ html[data-rx-app='next']:not([data-rx-route='chat']) [data-rx-wrap] {
 }
 
 html[data-rx-app='next']:not([data-rx-route='chat']) main {
+  width: 100% !important;
   max-width: 640px !important;
+  margin-inline: auto !important;
   border-inline: 0 !important;
   padding-bottom: 30vh;
+}
+@media (min-width: 1000px) and (max-width: 1051px) {
+  html[data-rx-app='next']:not([data-rx-route='chat']):not([data-rx-route='settings']):not([data-rx-wide]) main {
+    max-width: min(var(--rx-col-w, 640px), calc(100vw - 252px)) !important;
+    margin-inline: 236px 16px !important;
+  }
+}
+@media (min-width: 1052px) and (max-width: 1111px) {
+  html[data-rx-app='next']:not([data-rx-width='narrow']):not([data-rx-route='chat']):not([data-rx-route='settings']):not([data-rx-wide]) main {
+    max-width: min(var(--rx-col-w, 640px), calc(100vw - 252px)) !important;
+    margin-inline: 236px 16px !important;
+  }
 }
 
 html[data-rx-app='next'] main [role='tablist'] {

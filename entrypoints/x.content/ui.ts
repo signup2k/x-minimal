@@ -584,7 +584,7 @@ kbd { font: inherit; color: var(--rx-ink-3); }
   color: var(--rx-ink-2);
   -webkit-font-smoothing: antialiased;
 }
-@media (max-width: 999px) { .rail { display: none; } }
+@media (max-width: 999.98px) { .rail { display: none; } }
 .rail a { display: flex; justify-content: space-between; align-items: baseline; transition: color var(--rx-fast) var(--rx-ease); }
 .rail a:hover, .rail a.on { color: var(--rx-ink); }
 /* The dot: bottom on the baseline, lifted so its middle is 0.31em up (where every x–minimal dot sits;
