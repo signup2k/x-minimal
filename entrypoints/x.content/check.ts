@@ -6,7 +6,8 @@
 //    code, translation notes) measured against what it should compute to.
 // It reads computed styles only; it never clicks, types or changes anything.
 
-type Part = { name: string; sel: string; want: Record<string, string> };
+type Part = { name: string; sel: string; want: Record<string, string | ((el: HTMLElement) => string)> };
+const postCase = (el: HTMLElement) => el.closest('[data-rx-allcaps]') ? 'var(--rx-case, lowercase)' : 'none';
 
 // Values are CSS; tokens (var(--rx-…)) are resolved on a probe element so
 // the comparison is in the same units the browser reports.
@@ -17,11 +18,12 @@ const PARTS: Part[] = [
   { name: 'new-posts row', sel: 'button[data-rx-newposts]', want: { 'background-color': 'rgba(0, 0, 0, 0)' } },
   { name: 'counts line', sel: 'main article:not([data-rx-focal]) [role="group"][data-rx-ledger]', want: { 'align-items': 'center' } },
   { name: 'quote', sel: 'article [data-rx-quote]', want: { 'background-color': 'rgba(0, 0, 0, 0)', 'border-top-width': '0px' } },
-  { name: 'translation note', sel: '[data-rx-trnote]', want: { color: 'var(--rx-ink-3)' } },
-  { name: 'code block', sel: '[data-rx-pre]', want: { 'font-family': 'var(--rx-mono)' } },
+  { name: 'translation', sel: '[data-rx-trbody], [data-rx-native-trbody]', want: { 'font-family': 'var(--rx-translation-face)', 'font-weight': '500', color: 'var(--rx-ink)', 'text-transform': postCase } },
+  { name: 'translation note', sel: '[data-rx-trnote]', want: { color: 'var(--rx-ink-2)' } },
+  { name: 'code block', sel: '[data-rx-pre]', want: { 'font-family': 'var(--rx-mono)', 'text-transform': 'none' } },
   { name: 'hover card', sel: '[data-testid="HoverCard"] > div', want: { 'background-color': 'var(--rx-elev)' } },
-  { name: 'post text', sel: 'main article [data-testid="tweetText"]:not([data-rx-coded]):not([data-rx-quote] *)', want: { 'font-family': 'var(--rx-read)', color: 'var(--rx-ink)' } },
-  { name: 'meta line', sel: 'article [data-rx-meta]', want: { color: 'var(--rx-ink-3)' } },
+  { name: 'post text', sel: 'main article :is([data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap):not([data-rx-coded], [data-rx-native-trbody], [data-rx-quote] *)', want: { 'font-family': 'var(--rx-read)', color: 'var(--rx-ink)', 'text-transform': postCase } },
+  { name: 'meta line', sel: 'article [data-rx-meta]:not([data-rx-trline], [data-rx-trline] *)', want: { color: 'var(--rx-ink-3)' } },
 ];
 
 const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'LINK', 'META', 'TEMPLATE', 'X-MINIMAL-UI', 'svg', 'path', 'g', 'circle', 'IMG', 'VIDEO']);
@@ -49,7 +51,7 @@ export function checkStyles(ctx: { app: string | null; route: string }): string 
     for (const el of els.slice(0, 6)) {
       const cs = getComputedStyle(el);
       for (const [prop, v] of Object.entries(p.want)) {
-        const want = norm(resolve(prop, v));
+        const want = norm(resolve(prop, typeof v === 'function' ? v(el) : v));
         const got = norm(cs.getPropertyValue(prop));
         if (prop === 'font-family' ? first(got) !== first(want) : got !== want) bad.push(`${prop}: ${got} (want ${want}) at ${path(el)}`);
       }

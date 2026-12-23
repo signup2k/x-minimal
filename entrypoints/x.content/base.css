@@ -18,26 +18,25 @@
 html:not(#rx)[data-theme='light'],
 html:not(#rx) [data-theme='light'],
 html:not(#rx) .light-theme {
-  /* Light: a pure white ground. What keeps it from looking like two
-   * palettes is that every gray on it (hairlines, wells, secondary text)
-   * comes from one slightly warm family, with X's cool blue-grays pointed
-   * at it in classic.css. Nothing changes color under the pointer. */
-  --rx-bg: #ffffff;
-  --rx-surface: #ffffff;
-  --rx-surface-2: #f2f2ef;
-  --rx-ink: #151514;
-  --rx-ink-2: #62615c;
-  --rx-ink-3: #8a8983;
-  --rx-line: #e9e8e4;
-  --rx-line-2: #d9d8d3;
-  --rx-hover: rgba(21, 21, 20, 0.045);
+  /* Kami's parchment, warm neutrals, and ink blue. */
+  --rx-bg: #f5f4ed;
+  --rx-surface: #faf9f5;
+  --rx-surface-2: #edeae0;
+  --rx-ink: #141413;
+  --rx-ink-2: #3d3d3a;
+  --rx-ink-3: #65645d;
+  --rx-line: #e5e3d8;
+  --rx-line-2: #d8d5c8;
+  --rx-section-line: #c9c6b8;
+  --rx-focal-bg: var(--rx-surface);
+  --rx-hover: rgba(20, 20, 19, 0.055);
   --rx-hover-faint: transparent;
-  --rx-accent: #f2541b;
-  /* A highlighter, for search matches. */
-  --rx-mark: #ffe94a;
-  --rx-select: #ffe94a;
+  --rx-accent: #1b365d;
+  --rx-link: var(--rx-accent);
+  --rx-mark: #dce7f5;
+  --rx-select: var(--rx-mark);
   --rx-mark-ink: var(--rx-ink);
-  --rx-shadow: 0 18px 50px rgba(17, 17, 17, 0.12), 0 2px 8px rgba(17, 17, 17, 0.05);
+  --rx-shadow: 0 12px 32px rgba(20, 20, 19, 0.10), 0 2px 6px rgba(20, 20, 19, 0.04);
   color-scheme: light;
 }
 
@@ -52,9 +51,13 @@ html:not(#rx) .dark-theme {
   --rx-ink-3: #74746f;
   --rx-line: #222222;
   --rx-line-2: #333333;
+  --rx-section-line: #414141;
+  /* On classic X the dark surface is identical to the page background. */
+  --rx-focal-bg: color-mix(in srgb, var(--rx-bg), var(--rx-ink) 5%);
   --rx-hover: rgba(255, 255, 255, 0.04);
   --rx-hover-faint: rgba(255, 255, 255, 0.022);
   --rx-accent: #ff6b3d;
+  --rx-link: var(--rx-ink);
   --rx-mark: transparent;
   --rx-select: rgba(242, 217, 92, 0.34);
   --rx-mark-ink: #f2d95c;
@@ -72,7 +75,7 @@ html[data-rx]:not(#rx) .dark-theme {
    * which lives in its own shadow root (see chatSheet in index.ts). */
   --rx-map-start: 1;
   --x-font-sans: var(--rx-sans);
-  --x-timeline-max-width: 640px;
+  --x-timeline-max-width: var(--rx-col-w, 640px);
 
   --x-bg-primary: var(--rx-bg);
   --x-bg-secondary: var(--rx-surface);
@@ -130,15 +133,21 @@ html[data-rx]:not(#rx) .dark-theme {
 
 /* The palette and these faces are defined even with x–minimal off, so the ⌘K
  * palette can still draw itself; nothing on X's side reads --rx-* by then. */
-/* The faces are the reader's own: the system's sans and the system's mono.
- * Nothing is bundled or fetched. */
+/* All faces come from the system or X's existing font. */
 html {
   --rx-sans: system-ui, sans-serif;
+  --rx-serif: Charter, 'Bitstream Charter', Georgia, serif;
   /* No face is named: whatever this machine calls its mono. */
   --rx-mono: ui-monospace, monospace;
   --rx-read: var(--rx-sans);
+  --rx-heading: var(--rx-sans);
+  --rx-heading-weight: 600;
+  --rx-translation-face: var(--rx-read);
   --rx-read-size: 14px;
-  --rx-read-lh: 21px;
+  --rx-read-leading: 1.53;
+  --rx-read-lh: calc(var(--rx-read-size) * var(--rx-read-leading));
+  --rx-col-w: 640px;
+  --rx-measure: 31em;
   --rx-read-track: -0.004em;
   --rx-row-py: 22px;
   --rx-row-px: 22px;
@@ -169,6 +178,20 @@ html[data-rx] {
   scrollbar-width: thin;
   scrollbar-color: var(--rx-line-2) transparent;
 }
+html[data-rx][data-theme='light'] {
+  --rx-heading: var(--rx-serif);
+  --rx-heading-weight: 500;
+  --rx-read-leading: 1.65;
+  --rx-gutter: clamp(16px, 3.6vw, 26px);
+  --rx-row-px: var(--rx-gutter);
+  --rx-row-py: 24px;
+}
+html[data-rx][data-theme='light'][data-rx-face='auto'] {
+  --rx-read: var(--rx-serif);
+  --rx-read-track: normal;
+  /* The local sans has a medium weight and legible fallback glyphs for CJK. */
+  --rx-translation-face: var(--rx-sans);
+}
 /* X's own font for posts (the page still loads it). */
 html[data-rx][data-rx-face='x'] {
   --rx-read: TwitterChirp, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
@@ -177,12 +200,18 @@ html[data-rx][data-rx-face='x'] {
 html[data-rx][data-rx-face='mono'] {
   --rx-read: var(--rx-mono);
   --rx-read-size: 13.5px;
-  --rx-read-lh: 22px;
+  --rx-read-leading: 1.62;
   --rx-read-track: -0.01em;
 }
 html[data-rx][data-rx-density='compact'] {
   --rx-row-py: 13px;
   --rx-row-px: 18px;
+}
+html[data-rx][data-rx-width='narrow'] {
+  --rx-col-w: 580px;
+}
+html[data-rx][data-rx-width='wide'] {
+  --rx-col-w: 720px;
 }
 
 html[data-rx]:not(#rx) {
@@ -196,6 +225,14 @@ html[data-rx] body {
   text-rendering: optimizeLegibility;
   font-synthesis-weight: none;
 }
+html[data-rx][data-theme='light'] body {
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+}
+html:not([data-rx]) a[data-rx-card-link],
+html:not([data-rx]) [data-rx-codecopy] {
+  display: none !important;
+}
 /* The split marker (see the note at @rx-gate below): everything after this
  * rule belongs to the switchable, rewritten part of the sheet. */
 rx-gate {
@@ -204,7 +241,7 @@ rx-gate {
 /* On the root only: selection colors inherit, and a rule on every element
  * was tried against every element. */
 html[data-rx]::selection {
-  /* Selected text is highlighted text: the same yellow as search matches. */
+  /* Selected text uses the same highlight as search matches. */
   background: var(--rx-select, color-mix(in srgb, var(--rx-accent) 26%, transparent));
 }
 
@@ -255,9 +292,9 @@ html[data-rx-grok='hide'] button[aria-label*='Grok' i] {
   display: none !important;
 }
 :is(
-    a[aria-label*='Grok' i],
+    a[aria-label*='Grok' i]:not(article *),
     a[href='/i/grok'],
-    a[href^='https://grok.com'],
+    a[href^='https://grok.com']:not(article *),
     [data-grok-composer],
     [data-subscription-welcome],
     [data-claim-plan-card],
@@ -272,18 +309,103 @@ html[data-rx-grok='hide'] button[aria-label*='Grok' i] {
 html[data-rx-badges='hide'] [aria-label^='Verified'] {
   display: none !important;
 }
-[data-rx-aside] {
+[data-rx-aside],
+[data-rx-muted] {
   display: none !important;
 }
-html[data-rx-reveal] [data-rx-aside] {
+html[data-rx-reveal] :is([data-rx-aside], [data-rx-muted]) {
   display: block !important;
   opacity: 0.5;
+}
+html[data-rx-thread] [data-rx-other-reply] {
+  display: none !important;
+}
+
+/* ── Code in posts (classic & next) ───────────────────────────────────────── */
+html:not(#rx) [data-rx-coded] {
+  display: none !important;
+}
+html:not(#rx) [data-rx-codecopy] {
+  white-space: pre-wrap !important;
+}
+html:not(#rx) [data-rx-codecopy] [data-rx-pre] {
+  position: relative;
+  display: block;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--rx-ink) 6%, transparent);
+  font: 400 calc(var(--rx-read-size) - 2px) / 1.6 var(--rx-mono);
+  letter-spacing: 0;
+  color: var(--rx-ink);
+  text-transform: none !important;
+  white-space: pre;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+html:not(#rx) [data-rx-codecopy] [data-rx-pre]:last-child {
+  margin-bottom: 0;
+}
+html:not(#rx) [data-rx-codecopy] [data-rx-pre]:first-child {
+  margin-top: 4px;
+}
+html:not(#rx) [data-rx-codecopy] [data-rx-codecopy-btn] {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 2px 7px;
+  border: 1px solid var(--rx-line-2);
+  border-radius: 4px;
+  background: var(--rx-elev);
+  color: var(--rx-ink-3);
+  font: 400 11px / 16px var(--rx-sys);
+  letter-spacing: 0;
+  text-transform: var(--rx-case, lowercase);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--rx-fast) var(--rx-ease), color var(--rx-fast) var(--rx-ease), border-color var(--rx-fast) var(--rx-ease);
+}
+html:not(#rx) [data-rx-codecopy] [data-rx-pre]:hover [data-rx-codecopy-btn],
+html:not(#rx) [data-rx-codecopy] [data-rx-codecopy-btn]:focus-visible,
+html:not(#rx) [data-rx-codecopy] [data-rx-codecopy-btn][data-rx-copied] {
+  opacity: 1;
+}
+@media (hover: none) {
+  html:not(#rx) [data-rx-codecopy] [data-rx-codecopy-btn] {
+    opacity: 0.9;
+  }
+}
+html:not(#rx) [data-rx-codecopy] [data-rx-codecopy-btn]:hover {
+  color: var(--rx-ink);
+  border-color: var(--rx-ink-3);
+}
+html:not(#rx) [data-rx-codecopy] [data-rx-codecopy-btn][data-rx-copied] {
+  color: var(--rx-accent);
+  border-color: color-mix(in srgb, var(--rx-accent) 45%, var(--rx-line-2));
+}
+html:not(#rx) [data-rx-codecopy] code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--rx-ink) 7%, transparent);
+  font: 400 0.88em var(--rx-mono);
+  letter-spacing: 0;
+  text-transform: none !important;
 }
 
 /* ── 6. Posts ──────────────────────────────────────────────────────────────── */
 
 [data-navigation-stop] {
   padding: var(--rx-row-py) var(--rx-row-px) !important;
+}
+
+/* Both X's inline translation and the extension's fallback are body copy. */
+html:not(#rx) article :is([data-rx-native-trbody], [data-rx-trbody]) {
+  font-family: var(--rx-translation-face) !important;
+  font-weight: 500 !important;
+  line-height: 1.65 !important;
+  color: var(--rx-ink) !important;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
 }
 
 /* ── 7. Actions are words ──────────────────────────────────────────────────── */
@@ -462,6 +584,17 @@ html[data-rx-avatars='mono']:not(#rx) [data-testid='HoverCard'] img {
   transition: transform var(--rx-slow) var(--rx-ease), opacity var(--rx-slow) var(--rx-ease) !important;
   will-change: transform;
 }
+html[data-rx-route='status'] [data-rx-header]::before,
+html[data-rx-route='home'][data-rx-app='next'][data-rx-hometabs='show'] [data-rx-header]::before {
+  content: '';
+  position: absolute;
+  inset-inline: var(--rx-row-px);
+  inset-block-end: 0;
+  height: 1px;
+  background-color: var(--rx-section-line);
+  pointer-events: none;
+  z-index: 1;
+}
 html[data-rx-scroll='down']:not([data-rx-route='chat']) [data-rx-header] {
   transform: translateY(-110%);
   opacity: 0;
@@ -493,6 +626,12 @@ html[data-rx-scroll='down']:not([data-rx-route='chat']) [data-rx-header] {
 /* Type finishing: no one-word last lines, balanced titles. */
 :is(article [dir='auto'].whitespace-pre-wrap, [data-testid='tweetText']) {
   text-wrap: pretty;
+}
+html:not(#rx) [data-rx-allcaps] {
+  text-transform: var(--rx-case, lowercase) !important;
+}
+html:not(#rx) [data-rx-allcaps] :is(a, [role='link'], pre, code, button, [role='button'], [data-testid='User-Name'], [data-testid='tweet-text-show-more-link']) {
+  text-transform: none !important;
 }
 :is(main h1, main h2, [data-testid='primaryColumn'] h2) {
   text-wrap: balance;
@@ -643,21 +782,16 @@ html:not(#rx) :is([role='menu'], [data-rx-popover], [data-testid='HoverCard'] > 
  * web links: hairline underline + a small ↗ (they leave X)
  * @mentions: people, so medium weight and no underline until hover
  * #hashtags: metadata, so gray */
-html:not(#rx) :is([data-testid='tweetText'], article [dir='auto'].whitespace-pre-wrap) a[href^='https://t.co'] {
-  /* The post's own ink with a hairline under it: a link is found by its
-   * line, not by being grayer than the words around it (gray links were
-   * hard to pick out, on paper most of all). */
-  color: var(--rx-ink) !important;
+html:not(#rx) article a[data-rx-post-url],
+html:not(#rx) article a[data-rx-card-source] {
+  color: var(--rx-link) !important;
   text-decoration: underline !important;
   text-decoration-thickness: 1px !important;
   text-underline-offset: 3px;
   text-decoration-color: var(--rx-ink-3) !important;
   transition: text-decoration-color var(--rx-fast) var(--rx-ease);
 }
-:is([data-testid='tweetText'], article [dir='auto'].whitespace-pre-wrap) a[href^='https://t.co']:hover {
-  text-decoration-color: var(--rx-ink) !important;
-}
-:is([data-testid='tweetText'], article [dir='auto'].whitespace-pre-wrap) a[href^='https://t.co']::after {
+article a:is([data-rx-post-url], [data-rx-card-link], [data-rx-card-source])::after {
   content: '↗';
   display: inline-block;
   margin-inline-start: 3px;
@@ -667,12 +801,33 @@ html:not(#rx) :is([data-testid='tweetText'], article [dir='auto'].whitespace-pre
   text-decoration: none;
   transition: color var(--rx-fast) var(--rx-ease), transform var(--rx-slow) var(--rx-ease);
 }
-:is([data-testid='tweetText'], article [dir='auto'].whitespace-pre-wrap) a[href^='https://t.co']:hover {
-  color: var(--rx-ink) !important;
+html:not(#rx) article a[data-rx-post-url]:hover,
+html:not(#rx) article a[data-rx-card-source]:hover,
+html:not(#rx) article a[data-rx-card-link]:hover {
+  text-decoration-color: var(--rx-ink) !important;
 }
-:is([data-testid='tweetText'], article [dir='auto'].whitespace-pre-wrap) a[href^='https://t.co']:hover::after {
+article a:is([data-rx-post-url], [data-rx-card-link], [data-rx-card-source]):hover::after {
   color: var(--rx-ink);
   transform: translate(1px, -1px);
+}
+/* Player cards keep a separate source link visible outside the media. */
+html:not(#rx) article a[data-rx-card-link] {
+  display: inline-flex;
+  align-items: baseline;
+  align-self: flex-start;
+  width: fit-content;
+  max-width: 100%;
+  margin-block-start: 4px;
+  font: 400 var(--rx-meta)/18px var(--rx-sys);
+  color: var(--rx-link) !important;
+  text-decoration: underline !important;
+  text-decoration-color: var(--rx-ink-3) !important;
+  text-decoration-thickness: 1px !important;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+html:not(#rx) article [data-rx-card-duplicate] {
+  display: none !important;
 }
 :is([data-testid='tweetText'], article [dir='auto'].whitespace-pre-wrap) a[href^='/']:not([href^='/hashtag']):not([href^='/search']) {
   color: var(--rx-ink) !important;

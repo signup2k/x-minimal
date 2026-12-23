@@ -7,10 +7,12 @@ export type Settings = {
   enabled: boolean;
   /** auto follows the system's light/dark mode. */
   ground: 'auto' | 'paper' | 'ink';
-  /** The face posts are set in: the system's sans, the system's mono, or X's own font. */
-  face: 'sans' | 'mono' | 'x';
+  /** Auto uses the theme's reading face. */
+  face: 'auto' | 'sans' | 'mono' | 'x';
   /** Reading size in px, as a sans would set it; mono is matched to look the same size. */
   readSize: '12' | '13' | '14' | '15' | '16' | '17';
+  /** Reading column width: narrow (580px), standard (640px), or wide (720px). */
+  width: 'narrow' | 'standard' | 'wide';
   /** Handles, times, counts, tabs, actions: one face with the text, or mono. */
   system: 'sans' | 'mono';
   /** Engagement numbers in the feed. A post's own page always shows them in full. */
@@ -21,7 +23,7 @@ export type Settings = {
   density: 'airy' | 'compact';
   /** Verified checks: the text color, X's blue, or none. Gold and gray checks keep their own color. */
   badges: 'ink' | 'blue' | 'hide';
-  /** Interface labels in lowercase, or as X writes them. Names and posts are never changed. */
+  /** Lowercase interface labels and all-caps post text, or keep the original casing. */
   case: 'lower' | 'x';
   /** The Grok button on posts (and beside a translation). */
   grok: 'show' | 'hide';
@@ -54,14 +56,17 @@ export type Settings = {
   asideEmoji: boolean;
   /** A line in Following where you left off last time. */
   marker: boolean;
+  /** Quietly folded keywords, #hashtags, or @handles (stored locally only). */
+  muted: string[];
 };
 
 export const DEFAULTS: Settings = {
-  v: 10,
+  v: 12,
   enabled: true,
   ground: 'ink',
-  face: 'sans',
+  face: 'auto',
   readSize: '14',
+  width: 'standard',
   system: 'sans',
   counts: 'on',
   avatars: 'color',
@@ -84,17 +89,39 @@ export const DEFAULTS: Settings = {
   asideGrok: true,
   asideEmoji: true,
   marker: true,
+  muted: [],
 };
 
 export const KEY = 'rx:settings';
 
+export function normalizeMuteTerm(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').toLowerCase().slice(0, 80);
+}
+
+export function sanitizeMuted(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const term = normalizeMuteTerm(item);
+    if (!term || seen.has(term)) continue;
+    seen.add(term);
+    out.push(term);
+    if (out.length >= 100) break;
+  }
+  return out;
+}
+
 export function sanitize(raw: unknown): Settings {
-  const s = { ...DEFAULTS, v: 0 };
+  const s = { ...DEFAULTS, muted: [] as string[], v: 0 };
   if (raw && typeof raw === 'object') {
     for (const k of Object.keys(DEFAULTS) as (keyof Settings)[]) {
+      if (k === 'muted') continue;
       const v = (raw as Record<string, unknown>)[k];
       if (typeof v === typeof DEFAULTS[k]) (s as Record<string, unknown>)[k] = v;
     }
+    s.muted = sanitizeMuted((raw as Record<string, unknown>).muted);
   }
   // Migrations are for settings stored by an older version. A fresh install
   // (nothing stored, so no version number) simply gets today's defaults.
@@ -114,6 +141,8 @@ export function sanitize(raw: unknown): Settings {
     }
     // v9: badges are ink, blue or hidden (was show / hide).
     if (s.v < 9 || !['ink', 'blue', 'hide'].includes(s.badges)) s.badges = s.badges === 'hide' ? 'hide' : 'ink';
+    // v11: the old default now follows the theme.
+    if (s.v < 11 && s.face === 'sans') s.face = 'auto';
   }
   if (s.chat !== 'bubbles') s.chat = 'stacked';
   if (s.links !== 'line') s.links = 'card';
@@ -126,16 +155,15 @@ export function sanitize(raw: unknown): Settings {
   for (const [k, list] of Object.entries(CHOICES) as [keyof typeof CHOICES, readonly string[]][]) {
     if (!list.includes(s[k] as string)) (s as Record<string, unknown>)[k] = DEFAULTS[k];
   }
-  // v10: the serif reading face is gone (sans · mono · x).
-  if (!['sans', 'mono', 'x'].includes(s.face)) s.face = 'sans';
-  s.v = 10;
+  s.v = DEFAULTS.v;
   return s;
 }
 
 /** The choices the palette offers for each enumerable setting, in order. */
 export const CHOICES = {
-  face: ['sans', 'mono', 'x'],
+  face: ['auto', 'sans', 'mono', 'x'],
   readSize: ['12', '13', '14', '15', '16', '17'],
+  width: ['narrow', 'standard', 'wide'],
   system: ['sans', 'mono'],
   counts: ['off', 'hover', 'on'],
   avatars: ['color', 'mono', 'off'],

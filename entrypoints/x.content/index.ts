@@ -3,8 +3,8 @@ import classicCss from './classic.css?inline';
 import nextCss from './next.css?inline';
 import chatCss from './chat.css?inline';
 import callsCss from './calls.css?inline';
-import { DEFAULTS, KEY, sanitize, type Settings } from '../../lib/settings';
-import { mountUi, type Person, type Ui } from './ui';
+import { DEFAULTS, KEY, normalizeMuteTerm, sanitize, type Settings } from '../../lib/settings';
+import { mountUi, type Person, type ThreadState, type Ui } from './ui';
 import { capture, issueUrl } from './capture';
 import { measure, timed } from './perf';
 import { checkStyles } from './check';
@@ -29,11 +29,13 @@ export default defineContentScript({
     let s: Settings = readMirror();
     // Turning x–minimal on marks the page already open (see kick, below).
     let kick: () => void = () => {};
+    let syncMuted: () => void = () => {};
     let wasOn = s.enabled;
     let ui: Ui | null = null;
     let app: App | null = null;
     let href = '';
     let route = '';
+    let rescanPostText = true;
     // "auto" is the system's light or dark (X on the web has no such setting
     // of its own, so following X meant auto never changed anything).
     const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
@@ -230,7 +232,10 @@ export default defineContentScript({
     // Turning x–minimal on marks the page that's already open at once (posts
     // drawn while it was off were never marked).
     function apply() {
-      if (s.enabled && !wasOn) kick();
+      if (s.enabled && !wasOn) {
+        rescanPostText = true;
+        kick();
+      }
       wasOn = s.enabled;
       if (!style.isConnected) html.append(style);
       if (!sheets.isConnected) html.append(sheets);
@@ -247,7 +252,7 @@ export default defineContentScript({
       const px = Number(s.readSize) || 14;
       const size = s.face === 'mono' ? px - 1.5 : px;
       html.style.setProperty('--rx-read-size', `${size}px`);
-      html.style.setProperty('--rx-read-lh', `${Math.round(size * (s.face === 'mono' ? 1.62 : 1.53))}px`);
+      html.dataset.rxWidth = s.width;
       html.dataset.rxSystem = s.system;
       html.dataset.rxHometabs = s.homeTabs;
       toggleAttr('data-rx-keep', s.keep);
@@ -263,6 +268,7 @@ export default defineContentScript({
       else if (location.pathname.startsWith('/i/calls')) window.setTimeout(chatSheet, 0);
       html.style.setProperty('--rx-case', s.case === 'x' ? 'none' : 'lowercase');
       applyGround();
+      syncMuted();
       ui?.update(s);
     }
 
@@ -432,6 +438,14 @@ export default defineContentScript({
         search,
         people: findPeople,
         reveal,
+        toggleThread,
+        copyPost,
+        threadState: () => currentThreadState(),
+        scrollTop: () => void glideTop(),
+        muteWord,
+        unmuteWord,
+        clearMuted,
+        isDark: () => html.getAttribute('data-theme') === 'dark' || (html.getAttribute('data-theme') !== 'light' && ground() === 'ink'),
         counts: () => counts,
         capture: (mode) => capture({ app, route, settings: s }, mode),
         captureNext,
@@ -590,6 +604,10 @@ export default defineContentScript({
       html.dataset.rxRoute = route;
       syncSheets();
       html.removeAttribute('data-rx-reveal');
+      html.removeAttribute('data-rx-thread');
+      hoverArt = null;
+      asideCount = { grok: 0, emoji: 0, muted: 0 };
+      lastThread = { op: '', opReplies: 0, otherReplies: 0, focused: false, canCopy: false };
       for (const el of document.querySelectorAll('[data-rx-seen]')) el.removeAttribute('data-rx-seen');
       markedId = null;
       document.querySelector('[data-rx-header]')?.removeAttribute('data-rx-header');
@@ -837,6 +855,10 @@ export default defineContentScript({
     const dirty = new Set<Element>(); // posts whose insides changed since the last pass
     const ROW = 'li, [data-testid="cellInnerDiv"]';
     const TEXT = '[dir="auto"].whitespace-pre-wrap, [data-testid="tweetText"]';
+    const CARD = '[data-testid="card.wrapper"]';
+    const POST_TEXT = `${TEXT}, [data-rx-trbody]`;
+    const changedPostText = new Set<HTMLElement>();
+    const NEARBY_TEXT = `:scope > :is(${TEXT}), :scope > div > :is(${TEXT})`;
     const NOISE =
       /^(who to follow|you might like|relevant people|creators for you|topics to follow|trending( now)?|what[’']s happening|subscribe to premium|get verified|discover more|more posts|related posts|spaces)$/i;
     // Small lines X adds around a post's text. They become mono meta lines.
@@ -907,7 +929,7 @@ export default defineContentScript({
       if (app === 'classic') timed('scan.classicMarks', () => classicMarks());
       if (app === 'classic') timed('scan.tombstones', () => tombstones());
       timed('scan.ledger', () => ledger());
-      timed('scan.code', () => codeText());
+      if (app && (rescanPostText || changedPostText.size)) timed('scan.postText', postText);
       moreMarks();
       if (route === 'status') {
         replyingRows();
@@ -1004,6 +1026,7 @@ export default defineContentScript({
       if (route === 'home' && s.home !== 'free') holdHomeTab(s.home);
       if (route === 'profile') profileMeta();
       highlightsTab();
+      syncThread();
       countAside();
     }
 
@@ -1038,8 +1061,12 @@ export default defineContentScript({
         art.dataset.rxPid = pid;
         for (const a of ['data-rx-op', 'data-rx-pinned', 'data-rx-focal', 'data-rx-meta-done', 'data-rx-translated', 'data-rx-hastr']) art.removeAttribute(a);
         art.closest('[data-rx-focalcell]')?.removeAttribute('data-rx-focalcell');
+        art.closest('[data-rx-focal-row]')?.removeAttribute('data-rx-focal-row');
         for (const box of art.querySelectorAll('[data-rx-trbox], [data-rx-codecopy]')) box.remove();
-        for (const t of art.querySelectorAll('[data-rx-coded]')) t.removeAttribute('data-rx-coded');
+        for (const t of art.querySelectorAll<HTMLElement>('[data-rx-coded]')) {
+          t.removeAttribute('data-rx-coded');
+          changedPostText.add(t);
+        }
         for (const l of art.querySelectorAll<HTMLElement>('[data-rx-stocklist]')) {
           l.style.marginInlineStart = '';
           l.removeAttribute('data-rx-stocklist');
@@ -1047,6 +1074,8 @@ export default defineContentScript({
         const prevRow = art.closest(ROW);
         if (prevRow?.getAttribute('data-rx-hide') === 'ad') prevRow.removeAttribute('data-rx-hide');
         prevRow?.removeAttribute('data-rx-aside');
+        prevRow?.removeAttribute('data-rx-muted');
+        prevRow?.removeAttribute('data-rx-other-reply');
         art.setAttribute('data-rx-seen', '');
         fresh.push(art);
         for (const el of art.querySelectorAll('[data-rx-qav]')) el.removeAttribute('data-rx-qav');
@@ -1072,9 +1101,10 @@ export default defineContentScript({
           // quote's name and words (X sometimes wraps all three in one box).
           q.removeAttribute('data-rx-qmedia');
           for (const el of q.querySelectorAll('[data-rx-qbox]')) el.removeAttribute('data-rx-qbox');
-          for (const m of q.querySelectorAll('[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="card.wrapper"]')) {
+          for (const m of q.querySelectorAll('[data-testid="tweetPhoto"], [data-testid="videoPlayer"]')) {
+            if (m.closest(CARD)) continue;
             let box: Element = m;
-            while (box.parentElement && box.parentElement !== q && !box.parentElement.querySelector(':scope > * [data-testid="User-Name"], :scope > * [data-testid="tweetText"]')) box = box.parentElement;
+            while (box.parentElement && box.parentElement !== q && !box.parentElement.querySelector(`:scope > * [data-testid="User-Name"], :scope > * [data-testid="tweetText"], ${CARD}`)) box = box.parentElement;
             if (box === q || box.hasAttribute('data-rx-qbox')) continue;
             box.setAttribute('data-rx-qbox', '');
             if (!box.nextElementSibling) q.setAttribute('data-rx-qmedia', '');
@@ -1129,9 +1159,11 @@ export default defineContentScript({
           row.setAttribute('data-rx-hide', 'ad');
           continue;
         }
+        const isFocalPost = route === 'status' && !!focalId && isFocal(art, focalId);
+        if (row && !isFocalPost) applyMuteTo(art, row);
         if (route !== 'status' || !focalId) continue;
 
-        if (isFocal(art, focalId)) {
+        if (isFocalPost) {
           art.setAttribute('data-rx-focal', '');
           art.closest('[data-navigation-stop]')?.setAttribute('data-rx-focal-row', '');
           // The date line and the box around the action row, for spacing.
@@ -1165,9 +1197,15 @@ export default defineContentScript({
     }
 
     function isFocal(art: HTMLElement, id: string) {
-      if (app === 'classic') return !!art.querySelector(`a[href$="/status/${id}"] time`);
+      const re = new RegExp(`/status/${id}(?:[?#]|$)`);
+      const has = [...art.querySelectorAll<HTMLAnchorElement>(`a[href*="/status/${id}"]`)].some((a) => {
+        if (a.closest('[data-rx-quote]')) return false;
+        const href = a.getAttribute('href') ?? '';
+        return re.test(href) && (app !== 'classic' || !!a.querySelector('time'));
+      });
+      if (app === 'classic') return has;
       const row = art.closest('[data-navigation-stop]');
-      return !!row && !row.matches('[role="link"]') && !!art.querySelector(`a[href$="/status/${id}"]`);
+      return !!row && !row.matches('[role="link"]') && has;
     }
 
     // The opened post's timestamp with the month written out:
@@ -1441,10 +1479,12 @@ export default defineContentScript({
     }
 
     function authorOf(art: HTMLElement) {
-      const a = art.querySelector<HTMLAnchorElement>(
-        '[data-post-avatar] a[href^="/"], [data-testid="Tweet-User-Avatar"] a[href^="/"], [data-testid="User-Name"] a[href^="/"]',
-      );
-      return a?.getAttribute('href')?.slice(1).split('/')[0]?.toLowerCase();
+      const quote = art.querySelector('[data-rx-quote], article');
+      const a = [...art.querySelectorAll<HTMLAnchorElement>(
+        '[data-post-avatar] a[href^="/"], [data-testid="Tweet-User-Avatar"] a[href^="/"], [data-testid="User-Name"] a[href^="/"], a[href*="/status/"]',
+      )].find((el) => !quote || !quote.contains(el));
+      const seg = a?.getAttribute('href')?.slice(1).split('/')[0]?.toLowerCase();
+      return seg && seg !== 'i' && seg !== 'home' ? seg : undefined;
     }
 
     function isEmojiOnly(t: string) {
@@ -1528,6 +1568,99 @@ export default defineContentScript({
     const VIDEO = /^(youtube\.com|youtu\.be|m\.youtube\.com|vimeo\.com|twitch\.tv|loom\.com|tiktok\.com|instagram\.com|dribbble\.com|behance\.net|are\.na|open\.spotify\.com|soundcloud\.com)$/;
     // Sites whose large card image is a generated picture of the title.
     const TEXTCARD = /^(github\.com|gist\.github\.com|gitlab\.com|npmjs\.com|pypi\.org|crates\.io)$/i;
+    const X_HOST = /^(?:(?:www|mobile|pro)\.)?(?:x|twitter)\.com\.?$/i;
+    const cardSourceLinks = new WeakMap<Element, HTMLAnchorElement>();
+    function webDestination(href: string) {
+      if (!/^https?:\/\//i.test(href)) return;
+      try {
+        const url = new URL(href);
+        if (!X_HOST.test(url.hostname)) return url;
+      } catch {
+        // Ignore malformed URLs in card data.
+      }
+    }
+    function updateCardSources(root: Element) {
+      // Most posts have no card. Previously marked elements can remain after
+      // X reuses a row or replaces a preview with a player.
+      const cards = root.querySelectorAll(CARD);
+      if (!cards.length && !root.querySelector('[data-rx-card-link], [data-rx-card-source], [data-rx-card-has-source], [data-rx-card-duplicate]')) return;
+      const duplicateRows = new Set<Element>();
+      const sourceLinks = new Set<Element>();
+      const previewsWithSource = new Set<Element>();
+      const attribution = (row: Element, control: Element, domain: string) => {
+        const text = control.textContent?.trim();
+        if (!text || row.textContent?.trim() !== text) return false;
+        const names = text.toLowerCase().match(/[a-z0-9-]+(?:\.[a-z0-9-]+)+/g);
+        return names?.length === 1 && names[0]!.replace(/^www\./, '') === domain.toLowerCase();
+      };
+      const visible = (a: HTMLAnchorElement) => a.checkVisibility?.({ visibilityProperty: true }) ?? a.getClientRects().length > 0;
+      for (const link of root.querySelectorAll<HTMLAnchorElement>('a[data-rx-card-link]')) {
+        const card = link.previousElementSibling;
+        if (!card?.matches(CARD) || cardSourceLinks.get(card) !== link) link.remove();
+      }
+      for (const card of cards) {
+        const old = cardSourceLinks.get(card);
+        const sibling = card.nextElementSibling === old ? old.nextElementSibling : card.nextElementSibling;
+        const enclosing = card.closest<HTMLAnchorElement>('a[href]');
+        const links = [...(enclosing ? [enclosing] : []), ...card.querySelectorAll<HTMLAnchorElement>('a[href]')]
+          .filter((a) => webDestination(a.href));
+        const source = sibling instanceof HTMLAnchorElement ? sibling : sibling?.querySelector<HTMLAnchorElement>('a[href]');
+        const matchingPreview = source && links.find((a) => a.href === source.href);
+        if (source && matchingPreview && visible(source)) {
+          sourceLinks.add(source);
+          if (matchingPreview.dataset.rxDomain) previewsWithSource.add(matchingPreview);
+          old?.remove();
+          continue;
+        }
+        if (links.some(visible)) {
+          old?.remove();
+          continue;
+        }
+        // Player cards expose a play button or an iframe; the card's actual
+        // URL comes from the post data in the page world.
+        card.dispatchEvent(new CustomEvent('rx:card-url', { bubbles: true }));
+        const url = webDestination(card.getAttribute('data-rx-card-url') ?? '') ?? webDestination(links[0]?.href ?? '');
+        card.removeAttribute('data-rx-card-url');
+        if (source && source.href === url?.href && visible(source)) {
+          sourceLinks.add(source);
+          old?.remove();
+          continue;
+        }
+        if (!url) {
+          old?.remove();
+          continue;
+        }
+        const link = old ?? document.createElement('a');
+        const domain = url.hostname.replace(/^www\./i, '');
+        if (!old) {
+          link.setAttribute('data-rx-card-link', '');
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          // The browser follows the anchor. X's click handler for the whole
+          // post does not see this extension-owned control.
+          link.addEventListener('click', (e) => e.stopPropagation());
+          link.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') e.stopPropagation();
+          });
+          cardSourceLinks.set(card, link);
+        }
+        if (link.href !== url.href) link.href = url.href;
+        if (link.textContent !== domain) link.textContent = domain;
+        if (link !== card.nextElementSibling) card.after(link);
+        if (sibling && card.querySelector('iframe[src*="/i/cards-frame/"]')) {
+          const controls = sibling.querySelectorAll('a[href], button, [role="button"], [role="link"]');
+          const button = controls.length === 1 ? controls[0] : undefined;
+          if (button?.matches('button[role="button"]') && attribution(sibling, button, domain)) duplicateRows.add(sibling);
+        }
+      }
+      const mark = (attr: string, elements: Set<Element>) => {
+        for (const el of root.querySelectorAll(`[${attr}]`)) if (!elements.has(el)) el.removeAttribute(attr);
+        for (const el of elements) el.toggleAttribute(attr, true);
+      };
+      mark('data-rx-card-duplicate', duplicateRows);
+      mark('data-rx-card-source', sourceLinks);
+      mark('data-rx-card-has-source', previewsWithSource);
+    }
     // "GitHub - owner/repo: …", "Title | The Verge", "Title - YouTube": the
     // site's own name at either end goes; the citation already names it.
     function cleanTitle(t: string, domain: string): string {
@@ -1577,19 +1710,25 @@ export default defineContentScript({
       for (const art of todo) {
         if (!art.isConnected) continue;
         art.setAttribute('data-rx-meta-done', '');
+        for (const a of art.querySelectorAll<HTMLAnchorElement>(`:is(${TEXT}) a[href], a[data-rx-post-url]`)) {
+          a.toggleAttribute('data-rx-post-url', !!a.closest(TEXT) && !!webDestination(a.href));
+        }
         // Large link cards become citations: the label X gives the link
         // ("youtube.com London Session Live: …") split into source and title.
-        for (const a of art.querySelectorAll<HTMLElement>('[data-testid="card.layoutLarge.media"] a[aria-label]:not([data-rx-domain])')) {
-          const l = a.getAttribute('aria-label')!.trim();
-          const sp = l.indexOf(' ');
-          const first = sp > 0 ? l.slice(0, sp) : l;
-          const isDomain = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(first);
-          const domain = isDomain ? first.replace(/^www\./i, '') : '';
+        for (const a of art.querySelectorAll<HTMLAnchorElement>('[data-testid="card.layoutLarge.media"] a[href]')) {
+          const label = a.getAttribute('aria-label')?.trim().match(/^([a-z0-9-]+(?:\.[a-z0-9-]+)+)\s+(.+)$/i);
+          const domain = label?.[1]?.replace(/^www\./i, '');
+          const title = label?.[2];
+          if (!domain || !title || !webDestination(a.href)) {
+            delete a.dataset.rxDomain;
+            delete a.dataset.rxTitle;
+            a.removeAttribute('data-rx-textcard');
+            continue;
+          }
           a.dataset.rxDomain = domain;
-          a.dataset.rxTitle = cleanTitle(isDomain ? l.slice(sp + 1) : l, domain);
+          a.dataset.rxTitle = cleanTitle(title, domain);
           // Images that only repeat the title: the citation alone.
-          if (TEXTCARD.test(domain)) {
-            a.setAttribute('data-rx-textcard', '');
+          if (a.toggleAttribute('data-rx-textcard', TEXTCARD.test(domain))) {
             // "owner/repo: what it is": the name is the title, the rest is
             // the card's one line of description.
             const m = a.dataset.rxTitle.match(/^(\S{1,80}):\s+(.+)$/);
@@ -1647,12 +1786,16 @@ export default defineContentScript({
           d.firstElementChild?.setAttribute('data-rx-cardsrc', '');
           d.children[1]?.setAttribute('data-rx-cardtitle', '');
           d.children[2]?.setAttribute('data-rx-cardtext', '');
-          const w = d.closest('[data-testid="card.wrapper"]');
+          const w = d.closest(CARD);
           const media = w?.querySelector('[data-testid="card.layoutSmall.media"]');
-          const video = VIDEO.test(src) && !!media?.querySelector('img');
+          const video = VIDEO.test(src) && !!media?.querySelector('img, [style*="background-image"]');
+          const control = d.closest('a[href], button, [role="button"], [role="link"]');
+          media?.toggleAttribute('data-rx-card-thumb', !!control && !!w?.contains(control) && !!d.textContent?.trim()
+            && (control.contains(media) || (!media.closest('a[href]') && !media.querySelector('a[href], button, [role="button"], [role="link"]'))));
           w?.toggleAttribute('data-rx-videocard', video);
           media?.parentElement?.toggleAttribute('data-rx-videorow', video);
         }
+        if (!bare) updateCardSources(art);
         // Media carousels scroll inside the text column, not out to the
         // post's edges: clip the strip to where the words and actions sit.
         // Measured after the frame paints, never inside X's insert: reading
@@ -1661,14 +1804,13 @@ export default defineContentScript({
         const trLine = (line: Element) => {
           let row: Element = line;
           // (On an opened post the words sit one box deeper than in the feed.)
-          const WORDS = ':scope > [data-testid="tweetText"], :scope > div > [data-testid="tweetText"]';
-          for (let i = 0; i < 4 && row.parentElement && !row.parentElement.querySelector(WORDS); i++) row = row.parentElement;
-          if (row.parentElement?.querySelector(WORDS)) {
+          for (let i = 0; i < 4 && row !== art && row.parentElement && !row.parentElement.querySelector(NEARBY_TEXT); i++) row = row.parentElement;
+          if (row !== art && row.parentElement?.querySelector(NEARBY_TEXT)) {
             row.setAttribute('data-rx-trline', '');
             row.closest('article')?.querySelector('[role="group"] > [data-rx-tr]')?.remove();
             // "grok" at the end of the line: presses the post's own Grok button
             // (explain this post), so a translation and its context sit together.
-            if (!row.querySelector('[data-rx-askgrok]')) {
+            if (app === 'classic' && !row.querySelector('[data-rx-askgrok]')) {
               const b = document.createElement('button');
               b.type = 'button';
               b.setAttribute('data-rx-askgrok', '');
@@ -1686,9 +1828,10 @@ export default defineContentScript({
         // A line marked before the translated words were in place (X swaps
         // them in a moment later) is looked at again.
         for (const m of art.querySelectorAll('[data-rx-meta]')) if (!m.closest('[data-rx-trline]') && /^(translated from |show original)/i.test((m.textContent ?? '').trim())) trLine(m);
+        const userLink = `${CARD}, a[data-rx-post-url], a[data-rx-card-source], a[data-rx-card-link]`;
         for (const el of art.querySelectorAll<HTMLElement>('span, a, button, div')) {
           // "Replying to" is a text node with the @link beside it, in one element.
-          if (el.childElementCount && el.firstChild?.nodeType === 3 && /^\s*replying to\s*$/i.test(el.firstChild.textContent ?? '') && !el.closest('[data-rx-meta]')) {
+          if (el.childElementCount && el.firstChild?.nodeType === 3 && /^\s*replying to\s*$/i.test(el.firstChild.textContent ?? '') && !el.closest(`[data-rx-meta], ${userLink}`)) {
             el.setAttribute('data-rx-meta', '');
             el.setAttribute('data-rx-replying', '');
             // Under the opened post it only names the post you're on: the
@@ -1712,22 +1855,22 @@ export default defineContentScript({
             }
           }
           // "Rate this translation: 👍 👎" under a translated post: X's survey.
-          if (/^rate this translation:?$/i.test(t)) {
+          if (/^rate this translation:?$/i.test(t) && !el.closest(userLink)) {
             let row: Element = el;
             while (row.parentElement && row.parentElement !== art && !row.parentElement.querySelector('[data-testid="tweetText"]')) row = row.parentElement;
             row.setAttribute('data-rx-hide', 'rate');
             continue;
           }
           // "Boost" (paid promotion) on your own posts.
-          if (/^(boost|promote)$/i.test(t) && el.closest('button, [role="button"], a')) {
+          if (/^(boost|promote)$/i.test(t) && !el.closest(userLink) && el.closest('button, [role="button"], a')) {
             el.closest('button, [role="button"], a')!.setAttribute('data-rx-hide', 'boost');
             continue;
           }
-          if (/^edit image$/i.test(t)) {
+          if (/^edit image$/i.test(t) && !el.closest(userLink)) {
             (el.closest('button, [role="button"], a') ?? el).setAttribute('data-rx-hide', 'edit-image');
             continue;
           }
-          if (!t || t.length > 48 || !META.test(t) || el.closest(TEXT)) continue;
+          if (!t || t.length > 48 || !META.test(t) || el.closest(`${TEXT}, [data-rx-trbox], ${userLink}`)) continue;
           const line = /^show (more|this thread|replies|more replies|probable spam)$/i.test(t)
             ? (el.closest('a, button, [role="button"]') ?? el)
             : (el.closest('a, button, [role="button"]') ?? el).parentElement ?? el;
@@ -1753,6 +1896,18 @@ export default defineContentScript({
             n.setAttribute('data-rx-hide', 'icon');
           }
         }
+        // X can replace the text node or reuse it when switching languages.
+        const translated = new Set<Element>();
+        for (const row of art.querySelectorAll('[data-rx-trline]')) {
+          if (!/^(translated from |show original)/i.test(row.textContent?.trim() ?? '')) continue;
+          const bodies = [...(row.parentElement?.querySelectorAll(NEARBY_TEXT) ?? [])].filter((text) => !row.contains(text));
+          const body = bodies.find((text) => row.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING) ?? (bodies.length === 1 ? bodies[0] : undefined);
+          if (body) translated.add(body);
+        }
+        for (const body of art.querySelectorAll('[data-rx-native-trbody]')) {
+          if (!translated.has(body)) body.removeAttribute('data-rx-native-trbody');
+        }
+        for (const body of translated) if (!body.hasAttribute('data-rx-native-trbody')) body.setAttribute('data-rx-native-trbody', '');
       }
     }
 
@@ -2033,14 +2188,280 @@ export default defineContentScript({
       }
     }
 
-    let asideCount = { grok: 0, emoji: 0 };
+    let asideCount = { grok: 0, emoji: 0, muted: 0 };
     function countAside() {
-      const next = { grok: 0, emoji: 0 };
-      for (const row of document.querySelectorAll<HTMLElement>('[data-rx-aside]')) next[row.dataset.rxAside as 'grok' | 'emoji']++;
-      if (next.grok !== asideCount.grok || next.emoji !== asideCount.emoji) {
+      const next = { grok: 0, emoji: 0, muted: 0 };
+      for (const row of document.querySelectorAll<HTMLElement>('[data-rx-aside]')) {
+        const k = row.dataset.rxAside;
+        if (k === 'grok' || k === 'emoji') next[k]++;
+      }
+      next.muted = document.querySelectorAll('[data-rx-muted]:not([data-rx-aside])').length;
+      if (next.grok !== asideCount.grok || next.emoji !== asideCount.emoji || next.muted !== asideCount.muted) {
         asideCount = next;
         ui?.aside(next, html.hasAttribute('data-rx-reveal'));
       }
+    }
+
+    // ── Quiet keyword mute filter (local only) ───────────────────────────────
+    function postSearchText(art: HTMLElement): string {
+      const chunks: string[] = [];
+      const handle = authorOf(art);
+      if (handle) chunks.push(`@${handle}`);
+      for (const el of art.querySelectorAll<HTMLElement>(`[data-testid="User-Name"], .x-middot-group, ${TEXT}`)) {
+        if (el.closest('[data-rx-codecopy]')) continue;
+        const t = el.textContent?.trim();
+        if (t) chunks.push(t);
+      }
+      return chunks.join('\n').toLowerCase();
+    }
+    function applyMuteTo(art: HTMLElement, row: Element) {
+      if (!s.muted.length || art.hasAttribute('data-rx-focal')) {
+        row.removeAttribute('data-rx-muted');
+        return;
+      }
+      const hay = postSearchText(art);
+      const handle = authorOf(art) ?? '';
+      let hit = '';
+      for (const term of s.muted) {
+        if (term.startsWith('@')) {
+          if (handle === term.slice(1) || hay.includes(term)) {
+            hit = term;
+            break;
+          }
+        } else if (hay.includes(term)) {
+          hit = term;
+          break;
+        }
+      }
+      if (hit) row.setAttribute('data-rx-muted', hit);
+      else row.removeAttribute('data-rx-muted');
+    }
+    function applyMuted() {
+      if (!document.body) return;
+      for (const art of document.querySelectorAll<HTMLElement>('main article')) {
+        if (art.parentElement?.closest('article')) continue;
+        const row = art.closest(ROW);
+        if (row) applyMuteTo(art, row);
+      }
+      countAside();
+    }
+    syncMuted = applyMuted;
+    function muteWord(raw: string) {
+      const term = normalizeMuteTerm(raw);
+      if (!term) return;
+      if (s.muted.includes(term)) {
+        ui?.toast(`already muting “${term}”`);
+        return;
+      }
+      save({ muted: [...s.muted, term] });
+      ui?.toast(`muted “${term}”`, { label: 'undo', run: () => unmuteWord(term) });
+    }
+    function unmuteWord(term: string) {
+      const norm = normalizeMuteTerm(term);
+      if (!s.muted.includes(norm)) return;
+      save({ muted: s.muted.filter((w) => w !== norm) });
+      ui?.toast(`unmuted “${norm}”`);
+    }
+    function clearMuted() {
+      if (!s.muted.length) return;
+      save({ muted: [] });
+      ui?.toast('cleared muted words');
+    }
+
+    // ── Thread focus & clean post/thread copy ────────────────────────────────
+    let hoverArt: HTMLElement | null = null;
+    let lastThread: ThreadState = { op: '', opReplies: 0, otherReplies: 0, focused: false, canCopy: false };
+    function activePost(): HTMLElement | null {
+      if (route === 'status') {
+        const focal = document.querySelector<HTMLElement>('main article[data-rx-focal]');
+        if (focal) return focal;
+      }
+      if (hoverArt?.isConnected && hoverArt.closest('main')) return hoverArt;
+      return route === 'status' ? document.querySelector<HTMLElement>('main article') : null;
+    }
+    function currentThreadState(): ThreadState {
+      return { ...lastThread, focused: html.hasAttribute('data-rx-thread'), canCopy: !!activePost() };
+    }
+    function syncThread() {
+      let next: ThreadState;
+      if (route !== 'status') {
+        next = { op: '', opReplies: 0, otherReplies: 0, focused: false, canCopy: !!activePost() };
+      } else {
+        const focal = document.querySelector<HTMLElement>('main article[data-rx-focal]');
+        const focalRow = focal?.closest<HTMLElement>(ROW) ?? null;
+        const op = location.pathname.split('/')[1]?.toLowerCase() ?? '';
+        let opReplies = 0;
+        let otherReplies = 0;
+        for (const art of document.querySelectorAll<HTMLElement>('main article')) {
+          if (art === focal || art.parentElement?.closest('article')) continue;
+          const row = art.closest<HTMLElement>(ROW);
+          const after = !!focalRow && !!row && row !== focalRow && !!(focalRow.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING);
+          if (after) {
+            if (art.hasAttribute('data-rx-op')) {
+              opReplies++;
+              row.removeAttribute('data-rx-other-reply');
+            } else {
+              otherReplies++;
+              row.setAttribute('data-rx-other-reply', '');
+            }
+          } else {
+            row?.removeAttribute('data-rx-other-reply');
+          }
+        }
+        if (otherReplies === 0 && html.hasAttribute('data-rx-thread')) html.removeAttribute('data-rx-thread');
+        next = { op, opReplies, otherReplies, focused: html.hasAttribute('data-rx-thread'), canCopy: !!activePost() };
+      }
+      if (
+        next.op !== lastThread.op ||
+        next.opReplies !== lastThread.opReplies ||
+        next.otherReplies !== lastThread.otherReplies ||
+        next.focused !== lastThread.focused ||
+        next.canCopy !== lastThread.canCopy
+      ) {
+        lastThread = next;
+        ui?.thread(next);
+      }
+    }
+    function toggleThread() {
+      if (route !== 'status') return;
+      const next = !html.hasAttribute('data-rx-thread');
+      toggleAttr('data-rx-thread', next);
+      syncThread();
+      ui?.toast(next ? 'showing author thread only' : 'showing all replies');
+    }
+    async function writeClipboard(text: string): Promise<boolean> {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+          document.body.append(ta);
+          ta.select();
+          const ok = document.execCommand('copy');
+          ta.remove();
+          return ok;
+        } catch {
+          return false;
+        }
+      }
+    }
+    function cleanPostUrl(art: HTMLElement): string | null {
+      const quote = art.querySelector('[data-rx-quote], article');
+      for (const a of art.querySelectorAll<HTMLAnchorElement>('a[href*="/status/"]')) {
+        if (quote && quote.contains(a)) continue;
+        const m = (a.getAttribute('href') ?? '').match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)/);
+        if (m) return `https://x.com/${m[1]}/status/${m[2]}`;
+      }
+      if (art.hasAttribute('data-rx-focal')) {
+        const m = location.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)/);
+        if (m) return `https://x.com/${m[1]}/status/${m[2]}`;
+      }
+      return null;
+    }
+    function postAuthorInfo(root: Element): { name: string; handle: string } {
+      const quote = root.matches('article') ? root.querySelector('[data-rx-quote], article') : null;
+      const nameBox = [...root.querySelectorAll<HTMLElement>('[data-testid="User-Name"], .x-middot-group')].find((el) => !quote || !quote.contains(el));
+      let handle = '';
+      let name = '';
+      if (nameBox) {
+        const hm = (nameBox.textContent ?? '').match(/@([A-Za-z0-9_]{1,15})/);
+        if (hm) handle = hm[1]!;
+        for (const sp of nameBox.querySelectorAll<HTMLElement>('span')) {
+          if (sp.childElementCount) continue;
+          const t = sp.textContent?.trim() ?? '';
+          if (t && !t.startsWith('@') && t !== '·') {
+            name = t;
+            break;
+          }
+        }
+      }
+      if (!handle && root.matches('article')) handle = authorOf(root as HTMLElement) ?? '';
+      return { name, handle };
+    }
+    function postDateLine(art: HTMLElement): string {
+      const quote = art.querySelector('[data-rx-quote], article');
+      const dated = [...art.querySelectorAll<HTMLElement>('[data-rx-date]')].find((el) => !quote || !quote.contains(el));
+      if (dated?.dataset.rxDate) return dated.dataset.rxDate;
+      const time = [...art.querySelectorAll<HTMLElement>('time')].find((el) => !quote || !quote.contains(el));
+      if (!time) return '';
+      const dt = time.getAttribute('datetime');
+      if (dt) {
+        const d = new Date(dt);
+        if (!isNaN(+d)) return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+      }
+      return time.textContent?.trim() ?? '';
+    }
+    function postBodyText(root: Element, excludeQuote: Element | null): string {
+      const parts: string[] = [];
+      for (const el of root.querySelectorAll<HTMLElement>(TEXT)) {
+        if (el.closest('[data-rx-codecopy]')) continue;
+        if (excludeQuote && excludeQuote.contains(el)) continue;
+        const txt = (el.textContent ?? '').replace(/\r\n/g, '\n').trim();
+        if (txt) parts.push(txt);
+      }
+      return parts.join('\n\n');
+    }
+    function extractPostMarkdown(art: HTMLElement, includeHeader: boolean): string {
+      const quote = art.querySelector<HTMLElement>('[data-rx-quote], article');
+      const lines: string[] = [];
+      if (includeHeader) {
+        const { name, handle } = postAuthorInfo(art);
+        const date = postDateLine(art);
+        const who = name && handle && name.toLowerCase() !== handle.toLowerCase() ? `**${name}** (@${handle})` : handle ? `@${handle}` : name ? `**${name}**` : '';
+        const head = [who, date].filter(Boolean).join(' · ');
+        if (head) lines.push(head);
+        const url = cleanPostUrl(art);
+        if (url) lines.push(url);
+      }
+      const body = postBodyText(art, quote);
+      if (body) lines.push(lines.length ? `\n${body}` : body);
+      if (quote) {
+        const qBody = postBodyText(quote, null);
+        if (qBody) {
+          const { name, handle } = postAuthorInfo(quote);
+          const qWho = name && handle ? `**${name}** (@${handle})` : handle ? `@${handle}` : name ? `**${name}**` : '';
+          const qLines = [qWho, ...qBody.split('\n')].filter((l, i) => i > 0 || !!l).map((l) => `> ${l}`);
+          lines.push(`\n${qLines.join('\n')}`);
+        }
+      }
+      return lines.join('\n').trim();
+    }
+    async function copyPost(mode: 'markdown' | 'thread' | 'link') {
+      const art = activePost();
+      if (!art) {
+        ui?.toast('open or hover a post first');
+        return;
+      }
+      if (mode === 'link') {
+        const url = cleanPostUrl(art);
+        if (!url) {
+          ui?.toast('no post link found');
+          return;
+        }
+        const ok = await writeClipboard(url);
+        ui?.toast(ok ? 'copied clean link' : 'clipboard unavailable');
+        return;
+      }
+      if (mode === 'thread' && route === 'status') {
+        const focal = document.querySelector<HTMLElement>('main article[data-rx-focal]') ?? art;
+        const focalRow = focal.closest<HTMLElement>(ROW);
+        const items = [focal];
+        for (const other of document.querySelectorAll<HTMLElement>('main article[data-rx-op]')) {
+          if (other === focal || other.parentElement?.closest('article')) continue;
+          const row = other.closest<HTMLElement>(ROW);
+          if (!focalRow || (row && (focalRow.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING))) items.push(other);
+        }
+        const md = items.map((p, i) => extractPostMarkdown(p, i === 0)).filter(Boolean).join('\n\n---\n\n');
+        const ok = !!md && (await writeClipboard(md));
+        ui?.toast(ok ? `copied thread (${items.length} ${items.length === 1 ? 'post' : 'posts'})` : 'clipboard unavailable');
+        return;
+      }
+      const md = extractPostMarkdown(art, true);
+      const ok = !!md && (await writeClipboard(md));
+      ui?.toast(ok ? 'copied markdown' : 'clipboard unavailable');
     }
 
     // ── Home: Following first, and a line where you left off ────────────────
@@ -2412,6 +2833,7 @@ export default defineContentScript({
     // down and returns the moment you scroll up; the rail dims meanwhile.
     let lastY = 0;
     let idle = 0;
+    let far = false;
     addEventListener(
       'scroll',
       () => {
@@ -2426,6 +2848,10 @@ export default defineContentScript({
         if ((y > 8) !== html.hasAttribute('data-rx-scrolled')) toggleAttr('data-rx-scrolled', y > 8);
         // Past the profile's own name: the header may carry it.
         if ((y > 300) !== html.hasAttribute('data-rx-past')) toggleAttr('data-rx-past', y > 300);
+        if ((y > 500) !== far) {
+          far = y > 500;
+          ui?.scrolledFar(far);
+        }
         lastY = y;
         ui?.scrolling(true);
         clearTimeout(idle);
@@ -2486,6 +2912,8 @@ export default defineContentScript({
       'mouseover',
       (e) => {
         hoverEl = e.target as Element;
+        const art = hoverEl.closest?.<HTMLElement>('main article');
+        if (art && !art.parentElement?.closest('article')) hoverArt = art;
         const on = !!(e.target as Element).closest?.('article [role="group"], [aria-modal="true"] [role="group"]');
         if (on !== html.hasAttribute('data-rx-on-actions')) toggleAttr('data-rx-on-actions', on);
       },
@@ -2700,32 +3128,67 @@ export default defineContentScript({
       });
     }
 
-    // ── Code in posts ───────────────────────────────────────────────────────
+    // ── Post text ───────────────────────────────────────────────────────────
     // X has no code formatting, so people type it: ``` fences and `inline`.
     // A post with backticks is shown as a formatted copy (fences become a mono
     // block, inline code a mono run, the backticks gone); X's own text stays,
     // hidden, so its re-renders never fight ours. Links in the copy hand their
     // click to X's original link. Re-done when X's text changes (show more).
     const CODE = /```|`[^`\n]+`/;
+    const AS_WRITTEN = 'a, [role="link"], pre, code, button, [role="button"], [data-testid="User-Name"], [data-testid="tweet-text-show-more-link"], [hidden]';
+    const POST_TEXT_EXCLUSION = `${CARD}, [data-rx-xart], [data-testid="twitter-article-title"], [data-testid="twitterArticleRichTextView"], [data-testid="User-Name"]`;
+    const UNLINKED_ENTITY = /\b(?:https?:\/\/|www\.)\S|\B[@#$]\p{N}*[\p{L}_]/iu;
+    const NOT_UPPERCASE = /\p{Lowercase}|(?=\p{Letter})\P{Uppercase}/u;
     const codeLinks = new WeakMap<Element, HTMLElement>();
-    function codeText(only?: Iterable<HTMLElement>) {
-      const arts = only ?? document.querySelectorAll<HTMLElement>('main article, [aria-modal="true"] article');
-      for (const art of arts) {
-        if (!art.isConnected) continue;
-        for (const t of art.querySelectorAll<HTMLElement>('[data-testid="tweetText"]:not([data-rx-codecopy])')) {
-          const text = t.textContent ?? '';
-          const sig = `${text.length}:${text.slice(0, 40)}`;
-          if (t.dataset.rxCoded === sig) continue;
-          const next = t.nextElementSibling;
-          if (next?.hasAttribute('data-rx-codecopy')) next.remove();
-          if (!CODE.test(text)) {
-            t.removeAttribute('data-rx-coded');
-            continue;
-          }
-          t.after(codeCopy(t));
-          t.dataset.rxCoded = sig;
+    const codeBlocks = new WeakMap<Element, string>();
+    const codeSources = new WeakMap<HTMLElement, { text: string; copy: HTMLElement }>();
+    function postText() {
+      const bodies = rescanPostText ? document.querySelectorAll<HTMLElement>(`article :is(${POST_TEXT})`) : changedPostText;
+      rescanPostText = false;
+      for (const t of bodies) {
+        if (!t.isConnected || !t.closest('article') || t.closest('[data-rx-codecopy]')) continue;
+        if (t.parentElement?.closest(POST_TEXT) || t.closest(POST_TEXT_EXCLUSION)) {
+          t.removeAttribute('data-rx-allcaps');
+          continue;
         }
+        const body = t.matches(TEXT) ? formatPostCode(t) : t;
+        if (body !== t) t.removeAttribute('data-rx-allcaps');
+        const allCaps = allCapsProse(body);
+        if (body.hasAttribute('data-rx-allcaps') !== allCaps) body.toggleAttribute('data-rx-allcaps', allCaps);
       }
+      changedPostText.clear();
+    }
+
+    function allCapsProse(body: HTMLElement): boolean {
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (node) => {
+        if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
+        return (node as Element).matches(AS_WRITTEN) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+      });
+      let uppercase = false;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const text = node.nodeValue ?? '';
+        // Uncased writing systems and raw code or links stay as written.
+        if (NOT_UPPERCASE.test(text) || text.includes('`') || UNLINKED_ENTITY.test(text)) return false;
+        uppercase ||= /\p{Uppercase}/u.test(text);
+      }
+      return uppercase;
+    }
+
+    function formatPostCode(t: HTMLElement): HTMLElement {
+      const text = t.textContent ?? '';
+      const previous = codeSources.get(t);
+      if (previous?.text === text && previous.copy.parentElement === t.parentElement) return previous.copy;
+      previous?.copy.remove();
+      if (!CODE.test(text)) {
+        t.removeAttribute('data-rx-coded');
+        codeSources.delete(t);
+        return t;
+      }
+      const copy = codeCopy(t);
+      t.after(copy);
+      t.setAttribute('data-rx-coded', '');
+      codeSources.set(t, { text, copy });
+      return copy;
     }
     function codeCopy(t: HTMLElement): HTMLElement {
       // X's text as a flat run of strings and leaf elements (links, emoji).
@@ -2773,7 +3236,23 @@ export default defineContentScript({
         if (last < str.length) into.appendChild(document.createTextNode(str.slice(last)));
       };
       let pre: HTMLElement | null = null;
+      let preLines: string[] = [];
       let afterBlock = false;
+      const finishPre = () => {
+        if (!pre) return;
+        const raw = preLines.join('\n');
+        if (raw.trim()) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.setAttribute('data-rx-codecopy-btn', '');
+          btn.setAttribute('aria-label', 'Copy code');
+          btn.textContent = 'copy';
+          codeBlocks.set(btn, raw);
+          pre.appendChild(btn);
+        }
+        pre = null;
+        preLines = [];
+      };
       const trimTail = () => {
         let n = out.lastChild;
         while (n && n.nodeType === 3 && !n.textContent!.trim()) {
@@ -2787,12 +3266,13 @@ export default defineContentScript({
         const lt = line.map((x) => (typeof x === 'string' ? x : x.textContent ?? '')).join('');
         if (plain && /^\s*```[\w+-]*\s*$/.test(lt)) {
           if (pre) {
-            pre = null;
+            finishPre();
             afterBlock = true;
           } else {
             trimTail();
             pre = document.createElement('pre');
             pre.setAttribute('data-rx-pre', '');
+            preLines = [];
             out.appendChild(pre);
           }
           return;
@@ -2800,6 +3280,7 @@ export default defineContentScript({
         if (pre) {
           if (pre.childNodes.length) pre.appendChild(document.createTextNode('\n'));
           for (const x of line) pre.appendChild(typeof x === 'string' ? document.createTextNode(x) : x);
+          preLines.push(lt);
           return;
         }
         if (afterBlock && !lt.trim()) return; // blank lines right after a block
@@ -2810,11 +3291,33 @@ export default defineContentScript({
           else out.appendChild(x);
         }
       });
+      finishPre();
       return out;
     }
     document.addEventListener(
       'click',
       (e) => {
+        const copyBtn = (e.target as Element).closest?.<HTMLButtonElement>('[data-rx-codecopy-btn]');
+        if (copyBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          const code = codeBlocks.get(copyBtn);
+          if (code !== undefined) {
+            void writeClipboard(code).then((ok) => {
+              if (!ok) {
+                ui?.toast('clipboard unavailable');
+                return;
+              }
+              copyBtn.setAttribute('data-rx-copied', '');
+              copyBtn.textContent = 'copied';
+              window.setTimeout(() => {
+                copyBtn.removeAttribute('data-rx-copied');
+                copyBtn.textContent = 'copy';
+              }, 1500);
+            });
+          }
+          return;
+        }
         const a = (e.target as Element).closest?.('[data-rx-codecopy] a');
         const orig = a && codeLinks.get(a);
         if (!orig?.isConnected) return;
@@ -2943,6 +3446,7 @@ export default defineContentScript({
           box.dataset.rxFor = id;
           const body = document.createElement('div');
           body.setAttribute('data-rx-trbody', '');
+          body.dir = 'auto';
           body.textContent = tr.text;
           const note = document.createElement('div');
           note.setAttribute('data-rx-trnote', '');
@@ -3033,7 +3537,7 @@ export default defineContentScript({
       if (timer) return;
       timer = window.setTimeout(() => requestAnimationFrame(run), Math.max(0, 120 - (performance.now() - last)));
     };
-    new MutationObserver((records) => timed('observer', () => onMutations(records))).observe(html, { childList: true, subtree: true });
+    new MutationObserver((records) => timed('observer', () => onMutations(records))).observe(html, { childList: true, characterData: true, subtree: true });
     // X swaps a test id in place (like → unlike, follow → unfollow): the stamp follows.
     // (Re)started whenever the sheets are read: the list of names to watch
     // comes from them, and the classic sheet is often read after this point.
@@ -3144,6 +3648,10 @@ export default defineContentScript({
       let upsell = false;
       let suggested = false;
       for (const r of records) {
+        const t = r.target.nodeType === Node.ELEMENT_NODE ? r.target as Element : r.target.parentElement;
+        if (!t) continue;
+        const body = s.enabled ? t.closest<HTMLElement>(POST_TEXT) : null;
+        if (r.type === 'characterData' && !body?.closest('article')) continue;
         // The reply box under a post losing its tools (X folds it after a reply is sent).
         if (!folded && route === 'status' && r.removedNodes.length)
           for (const n of r.removedNodes) if (n.nodeType === 1 && ((n as Element).matches('[data-testid="toolBar"]') || (n as Element).querySelector('[data-testid="toolBar"]'))) folded = true;
@@ -3170,23 +3678,28 @@ export default defineContentScript({
           } else if (route === 'home' && (n as Element).hasAttribute('data-testid')) addedCells.add(n);
           if (!newComposer && (route === 'status' || PRESENT.has('data-rxt-toolbar'))) newComposer = !!(n as Element).querySelector('[data-testid="toolBar"], [data-testid^="tweetTextarea_"], .public-DraftEditor-content') || (n as Element).matches('[data-testid="toolBar"]');
         }
-        const t = r.target as Element;
-        if (t.nodeName === 'X-MINIMAL-UI' || t.closest?.(QUIET)) continue;
+        if (t.nodeName === 'X-MINIMAL-UI' || t.closest(QUIET)) continue;
         relevant = true;
         if (!inLayers && layersEl?.contains(t)) inLayers = true;
         // The action row re-renders on hover: the pass runs (keep/share marks),
         // but the post's words aren't re-read.
-        if (t.closest?.('[role="group"]')) {
+        if (!body && t.closest('[role="group"]')) {
           const ra = t.closest('article');
           if (ra) rows.add(ra as HTMLElement);
           continue;
         }
-        const art = t.closest?.('article, [role="dialog"]');
+        const art = t.closest('article, [role="dialog"]');
         if (art) dirty.add(art);
         if (art?.tagName === 'ARTICLE') posts.add(art as HTMLElement);
+        for (let text = body; text; text = text.parentElement?.closest<HTMLElement>(POST_TEXT) ?? null) changedPostText.add(text);
         for (const n of r.addedNodes) {
-          if (n.nodeType !== 1 || art) continue;
+          if (n.nodeType !== 1) continue;
           const el = n as HTMLElement;
+          if (s.enabled) {
+            if (el.matches(POST_TEXT)) changedPostText.add(el);
+            if (el.firstElementChild) for (const text of el.querySelectorAll<HTMLElement>(POST_TEXT)) changedPostText.add(text);
+          }
+          if (art) continue;
           if (el.tagName === 'ARTICLE') posts.add(el);
           else if (el.firstElementChild) for (const a of el.getElementsByTagName('article')) posts.add(a as HTMLElement);
         }
@@ -3280,9 +3793,9 @@ export default defineContentScript({
         // later (X's raw action row used to flash, then switch).
         fillNames(posts);
         timed('obs.ledger', () => ledger(posts));
-        timed('obs.code', () => codeText(posts));
         moreMarks(posts);
       }
+      if (s.enabled && app && (rescanPostText || changedPostText.size)) timed('obs.postText', postText);
       // Everything that changes how a new row looks or how tall it is happens
       // here, before the browser paints it: modules hidden, keep/share placed.
       if (s.enabled && app) {

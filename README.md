@@ -30,10 +30,11 @@ Open `chrome://extensions`, turn on Developer mode, click **Load unpacked**, and
 
 ## What it does
 
-- Layout: one 640px column and a text rail (`home`, `explore`, `notifications`, `chat`, `bookmarks`, `profile`).
-- Type: your system's own sans throughout (San Francisco on a Mac, Segoe UI on Windows). X–Minimal bundles and downloads no fonts. Interface labels are lowercase; names and what people wrote keep their case.
-- Posts: 32px avatars on one gutter and text on another. The action row is a gray line of words and counts (`reply 4 · repost 2 · like 118`), with your own likes and reposts in the accent. Quoted posts are blockquotes with a rule on the left.
-- Post pages: the opened post is set larger, its date line carries the view count, and replies by the author are tagged. "@grok is this true" and emoji-only replies are folded behind one line you can open.
+- The reading column defaults to 640px (adjustable between narrow 580px, standard 640px, and wide 720px) with fine side rules on desktop. A stronger line separates the opened post from its replies. The rail groups page links above shortcuts, and clicking the current page link (or `↑ top`) smoothly glides back to the top.
+- On video cards, click the domain marked ↗ to open the source in a new tab. The title opens X's embedded player.
+- Type: light mode uses a warm paper palette and a serif reading face for posts. Dark mode and interface labels use the system sans by default. Translations use medium-weight text. X–Minimal bundles and downloads no fonts.
+- Posts: 32px avatars on one gutter and text on another. The action row is a gray line of words and counts (`reply 4 · repost 2 · like 118`), with your own likes and reposts in the accent. Quoted posts are blockquotes with a rule on the left. Fenced code blocks (` ``` `) format cleanly in both X front ends with a hover `copy` button.
+- Post pages: the opened post is set larger, its date line carries the view count, and replies by the author are tagged. Use **author only** in the rail (or `focus author thread` in `⌘K`) to hide non-author replies and read a thread uninterrupted, and **copy** (`md`, `thread`, or tracking-free `link`) from the rail or `⌘K`. "@grok is this true", emoji-only replies, and locally muted words fold behind one `set aside` line you can peek at any time.
 - Home: opens on For you (or Following) with the tab bar hidden. In Following, a line marks where you stopped reading.
 - Profiles: name, bio and one lowercase line of facts. Banners are off by default.
 - Everywhere else: chat, settings, lists, search, notifications and bookmarks get the same gutter, type and hairlines, X Chat included.
@@ -42,7 +43,7 @@ Open `chrome://extensions`, turn on Developer mode, click **Load unpacked**, and
 
 | | |
 |---|---|
-| `⌘K` / `Ctrl+K` | The palette: go anywhere, find people by name (start with `@` for people only), search, write a post, or change any setting below |
+| `⌘K` / `Ctrl+K` | The palette: go anywhere, find people by name (start with `@` for people only), search, `mute <word>`, copy post/thread Markdown or clean link, switch theme, write a post, or change any setting below |
 | `/` | The palette, when you aren't typing in a field |
 | `n` | Write a post (X's own key) |
 | `⌥⇧R` / `Alt+Shift+R`, or the toolbar icon | Turn X–Minimal on or off |
@@ -56,10 +57,11 @@ All of these are under `tune` in the rail, or type a few letters of a setting's 
 | Setting | Options | What it does |
 |---|---|---|
 | theme | dark · light · auto | Auto follows your system's light or dark mode. Dark and light set X's display setting in this browser (its `night_mode` cookie) so X draws the page that way. |
-| post font | sans · mono · x default | What posts are set in: your system's sans, its mono, or X's own font. |
+| post font | auto · sans · mono · x default | Auto uses a serif for original posts in light mode and the system sans in dark mode. |
 | post text size | 14 · 12 to 17 | In px. Mono is scaled to look the same size. |
+| reading width | standard · narrow · wide | Column width: 580px (narrow), 640px (standard), or 720px (wide). |
 | details font | sans · mono | Handles, times, counts, tabs and menus. |
-| labels | lowercase · as x writes | Menus, tabs and buttons only. Names and posts never change. |
+| letter case | lowercase · as x writes | Lowercase affects interface labels and posts written entirely in capitals. Mixed-case posts, names, links and code keep their original case. |
 | spacing | airy · compact | Room between posts. |
 
 ### Posts
@@ -76,6 +78,7 @@ All of these are under `tune` in the rail, or type a few letters of a setting's 
 | like what you save | off · on | `save` becomes `keep` and likes the post as well (undo takes back both). It's off by default because a like is public and a bookmark is private. |
 | link cards | card · line | Links with no picture: an outlined card, or two plain lines. |
 | boosted posts | hide · show | Posts someone paid to push into your feed: hidden, or shown with a small gray label. |
+| muted words | local list | Quietly fold posts matching local keywords, `#hashtags`, or `@handles` (also `⌘K` → `mute <word>`). Muted posts remain peekable via `set aside` in the rail. |
 
 ### Replies
 
@@ -108,11 +111,11 @@ All of these are under `tune` in the rail, or type a few letters of a setting's 
 
 ### Always on
 
-- One 640px column with a 16px gutter. Avatars are 32px, and text starts at 60px on every page.
+- One 640px column with 32px feed avatars. In light mode the reading gutter adjusts to the viewport.
 - A text rail in place of X's icon sidebar, and no right sidebar.
 - Actions as words (`reply · repost · like · save · share`) with counts beside them.
 - X Chat, settings, lists, search, notifications, bookmarks, the composer, and the photo and video viewers in the same type and hairlines.
-- X's accent color (buttons, switches, sliders) replaced by ink, and search matches marked in highlighter yellow.
+- X's accent color (buttons, switches, sliders) replaced by ink. Search matches are marked in pale blue in light mode and yellow in dark mode.
 - `x–minimal: on · off` in the palette brings back X's own look at once, as do `⌥⇧R` and the toolbar icon.
 
 ## How it works
@@ -154,6 +157,8 @@ bun check                # types and the selector lint
 `tests/audit.ts` drives the built extension through every x.com page in a signed-in Chromium, screenshots each one, and measures what the eye would otherwise have to: gutter drift, leftover X blue or X's typeface, text over text or clipped at the side, and sideways overflow. It navigates, scrolls, hovers and opens menus. It never posts, likes or follows.
 
 The tests drive Chromium through Playwright. Install it once with `bunx playwright install chromium`.
+
+Run `bun run build && bun tests/posts.ts` to check post dividers, letter case, external links, code-block copy, clean Markdown/link copy, thread focus, local mute filters, and reading width offline. This test uses a temporary browser profile and requires no X account.
 
 ```sh
 X_MINIMAL_E2E=1 bun run build

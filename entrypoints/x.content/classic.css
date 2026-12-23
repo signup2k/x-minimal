@@ -32,7 +32,7 @@ main[role='main'] {
   align-items: center !important;
 }
 main[role='main'] > div {
-  width: min(640px, 100%) !important;
+  width: min(var(--rx-col-w, 640px), 100%) !important;
   max-width: 100% !important;
 }
 [data-rx-colwrap] {
@@ -40,8 +40,13 @@ main[role='main'] > div {
 }
 [data-testid='primaryColumn'] {
   width: 100% !important;
-  max-width: 640px !important;
+  max-width: var(--rx-col-w, 640px) !important;
   border-inline: 0 !important;
+}
+@media (min-width: 1000px) {
+  html:not([data-rx-route='chat']):not([data-rx-route='settings']):not([data-rx-wide]) [data-testid='primaryColumn'] {
+    box-shadow: -1px 0 var(--rx-line-2), 1px 0 var(--rx-line-2);
+  }
 }
 [data-testid='sidebarColumn'] {
   display: none !important;
@@ -61,7 +66,7 @@ html[data-rx-route='chat']:not(#rx) main[role='main'] > div {
   --rx-chat-w: min(1000px, calc(50vw + 296px));
   width: var(--rx-chat-w) !important;
   max-width: none !important;
-  margin-left: calc(var(--rx-chat-w) - 640px) !important;
+  margin-left: calc(var(--rx-chat-w) - var(--rx-col-w, 640px)) !important;
 }
 html[data-rx-route='chat']:not(#rx) [data-rx-colwrap],
 html[data-rx-route='chat']:not(#rx) [data-testid='primaryColumn'] {
@@ -661,7 +666,7 @@ html[data-rx-keep] :is(article, [aria-modal='true']) [role='group']:not([aria-ro
 }
 
 /* ── Polish (classic) ── */
-/* Dividers inset to the text column (16px padding + 40px avatar + 12px gap). */
+/* Dividers inset to the text column (gutter + 32px avatar + 12px gap). */
 [data-testid='primaryColumn'] [data-testid='cellInnerDiv'] > div:is(.r-1igl3o0, .r-j5o65s).r-qklmqi {
   border-bottom-color: transparent !important;
   position: relative;
@@ -669,15 +674,14 @@ html[data-rx-keep] :is(article, [aria-modal='true']) [role='group']:not([aria-ro
 [data-testid='primaryColumn'] [data-testid='cellInnerDiv'] > div:is(.r-1igl3o0, .r-j5o65s).r-qklmqi::after {
   content: '';
   position: absolute;
-  left: 60px;
-  right: 16px;
+  inset-inline: calc(var(--rx-post-inset) + 44px) var(--rx-post-inset);
   bottom: 0;
   height: 1px;
-  background: var(--rx-line);
+  background: var(--rx-line-2);
   pointer-events: none;
 }
 html[data-rx-avatars='off'] [data-testid='primaryColumn'] [data-testid='cellInnerDiv'] > div:is(.r-1igl3o0, .r-j5o65s).r-qklmqi::after {
-  left: 16px;
+  inset-inline-start: var(--rx-post-inset);
 }
 /* The sticky header: the shared glass. */
 [data-rx-header] > div:first-child {
@@ -883,7 +887,7 @@ html[data-rx-banner='slim'] [data-testid='primaryColumn'] a[href$='/header_photo
   padding-bottom: 25% !important;
 }
 [data-rx-profile-head] {
-  padding: 22px 16px 6px !important;
+  padding: 22px var(--rx-post-inset) 6px !important;
   margin-bottom: 4px !important;
 }
 [data-rx-profile-top] {
@@ -1013,12 +1017,13 @@ article[data-testid='tweet']:not([data-rx-focal]):hover {
   background-color: var(--rx-hover-faint) !important;
 }
 article[data-testid='tweet'][data-rx-focal] {
-  background-color: transparent !important;
+  background-color: var(--rx-focal-bg) !important;
 }
 
 /* Classic posts sit on a 16px gutter; tabs and the rest follow it. */
 html {
   --rx-row-px: 16px;
+  --rx-post-inset: 16px;
 }
 
 /* ── The page header: one compact line, "← nasa · 123 posts" ── */
@@ -1029,9 +1034,10 @@ html {
   min-width: 0;
 }
 [data-testid='primaryColumn'] [data-rx-header] h2[role='heading'] span {
+  font-family: var(--rx-heading) !important;
   font-size: 15.5px !important;
   line-height: 20px !important;
-  font-weight: 600 !important;
+  font-weight: var(--rx-heading-weight) !important;
   letter-spacing: -0.012em;
 }
 [data-rx-header] h2[role='heading'] + div,
@@ -1637,29 +1643,29 @@ article [data-testid='card.wrapper'] {
   border-radius: 0 !important;
   background: transparent !important;
 }
-article [data-testid='card.layoutLarge.media'] a {
+article [data-testid='card.layoutLarge.media'] a[data-rx-domain] {
   display: grid !important;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto auto;
   row-gap: 2px;
 }
-article [data-testid='card.layoutLarge.media'] a > div:first-child {
+article [data-testid='card.layoutLarge.media'] a[data-rx-domain] > div:first-child {
   grid-row: 1;
   width: 100% !important;
   margin-bottom: 10px;
   border-radius: 10px;
   overflow: hidden;
 }
-article [data-testid='card.layoutLarge.media'] a > div:not(:first-child) {
+article [data-testid='card.layoutLarge.media'] a[data-rx-domain] > div:not(:first-child):not(:has(a[href], button, [role='button'], [role='link'])) {
   display: none !important;
 }
-article [data-testid='card.layoutLarge.media'] a::before,
-article [data-testid='card.layoutLarge.media'] a::after {
+article [data-testid='card.layoutLarge.media'] a[data-rx-domain]::before,
+article [data-testid='card.layoutLarge.media'] a[data-rx-domain]::after {
   grid-column: 1;
   min-width: 0;
   font-family: var(--rx-sys);
 }
-article [data-testid='card.layoutLarge.media'] a::after {
+article [data-testid='card.layoutLarge.media'] a[data-rx-domain]::after {
   content: attr(data-rx-title);
   grid-row: 2;
   display: -webkit-box;
@@ -1672,7 +1678,7 @@ article [data-testid='card.layoutLarge.media'] a::after {
   text-wrap: pretty;
   transition: color var(--rx-fast) var(--rx-ease);
 }
-article [data-testid='card.layoutLarge.media'] a::before {
+article [data-testid='card.layoutLarge.media'] a[data-rx-domain]::before {
   content: attr(data-rx-domain) ' ↗';
   grid-row: 3;
   white-space: nowrap;
@@ -1682,7 +1688,7 @@ article [data-testid='card.layoutLarge.media'] a::before {
   line-height: 18px;
   color: var(--rx-ink-3);
 }
-article [data-testid='card.layoutLarge.media'] a:hover::after {
+article [data-testid='card.layoutLarge.media'] a[data-rx-domain]:hover::after {
   color: var(--rx-ink-2);
 }
 article [data-testid='card.layoutLarge.media'] a[data-rx-textcard] > div:first-child {
@@ -1698,12 +1704,8 @@ article [data-testid='card.layoutLarge.media'] a[data-rx-textcard]::after {
   font-size: 14px;
   line-height: 21px;
 }
-/* "From youtube.com" under the card: the citation already says so. */
-article [data-testid='card.wrapper'] ~ div {
-  display: none !important;
-}
 /* Small cards: the citation alone, title over source, like the rest. */
-article [data-testid='card.layoutSmall.media'] {
+article [data-testid='card.layoutSmall.media'][data-rx-card-thumb] {
   display: none !important;
 }
 /* Set off by the same hairline as a quoted post, so it reads as a citation
@@ -1775,7 +1777,7 @@ html:not(#rx) article [data-rx-trline] * {
   font-family: var(--rx-sys) !important;
   font-size: var(--rx-meta) !important;
   line-height: 18px !important;
-  color: var(--rx-ink-3) !important;
+  color: var(--rx-ink-2) !important;
   text-decoration: none !important;
   text-transform: var(--rx-case, lowercase);
 }
@@ -2083,7 +2085,7 @@ article [data-testid='User-Name'] [data-testid='icon-verified'] {
 
 /* Reading measure: about 68 characters, and no one-word last lines. */
 main article:not([data-rx-focal]) [data-testid='tweetText'] {
-  max-width: 31em;
+  max-width: var(--rx-measure);
   text-wrap: pretty;
 }
 
@@ -2150,7 +2152,7 @@ html:not(#rx) article [data-rx-quote] [data-testid='tweetText'] {
   right: 16px;
   bottom: 0;
   height: 1px;
-  background: var(--rx-line);
+  background: var(--rx-section-line);
   pointer-events: none;
 }
 html:not(#rx) article[data-testid='notification'] [data-rx-nthumb] {
@@ -2244,25 +2246,21 @@ html:not(#rx) article:not([data-rx-translated]) [data-rx-trbody] {
   display: none;
 }
 html:not(#rx) [data-rx-trbody] {
-  font-family: var(--rx-read);
   font-size: var(--rx-read-size);
-  line-height: var(--rx-read-lh);
-  letter-spacing: var(--rx-read-track);
-  color: var(--rx-ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-width: 31em;
+  max-width: var(--rx-measure);
   text-wrap: pretty;
 }
 html:not(#rx) [data-rx-trnote] {
   margin-top: 6px;
   font: 400 var(--rx-meta)/18px var(--rx-sys);
-  color: var(--rx-ink-3);
+  color: var(--rx-ink-2);
 }
 html:not(#rx) [data-rx-trnote] button {
   all: unset;
   cursor: pointer;
-  color: var(--rx-ink-3);
+  color: inherit;
   transition: color var(--rx-fast) var(--rx-ease);
 }
 html:not(#rx) [data-rx-trnote] button:hover {
@@ -2357,10 +2355,10 @@ html:not(#rx) article[data-rx-focal] [data-rx-fmeta] {
   padding-bottom: 0 !important;
   border-bottom-color: transparent !important;
 }
-/* The opened post's row: its divider starts on its own text edge (16px),
- * not the feed's 60. */
+/* Separate the opened post and reply field from the rest of the thread. */
 html:not(#rx) [data-testid='primaryColumn'] [data-rx-focalcell] > div:is(.r-1igl3o0, .r-j5o65s).r-qklmqi::after {
-  left: 16px;
+  inset-inline-start: var(--rx-post-inset);
+  background-color: var(--rx-section-line);
 }
 html:not(#rx) article[data-rx-focal] [data-rx-actbox] {
   border-top-color: transparent !important;
@@ -2385,42 +2383,7 @@ article[data-rx-focal] [role='group'] [data-testid='app-text-transition-containe
   fill: currentColor !important;
 }
 
-/* ── Code in posts (codeText) ──
- * X's own text hides; the formatted copy takes its place in the same type.
- * Fences: a mono block on a faint fill, scrolling sideways if it must.
- * Inline: a mono run with a faint highlight. */
-html:not(#rx) [data-testid='tweetText'][data-rx-coded] {
-  display: none !important;
-}
-html:not(#rx) [data-rx-codecopy] {
-  white-space: pre-wrap !important;
-}
-html:not(#rx) [data-rx-codecopy] [data-rx-pre] {
-  display: block;
-  margin: 10px 0;
-  padding: 10px 12px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--rx-ink) 6%, transparent);
-  font: 400 calc(var(--rx-read-size) - 2px) / 1.6 var(--rx-mono);
-  letter-spacing: 0;
-  color: var(--rx-ink);
-  white-space: pre;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-html:not(#rx) [data-rx-codecopy] [data-rx-pre]:last-child {
-  margin-bottom: 0;
-}
-html:not(#rx) [data-rx-codecopy] [data-rx-pre]:first-child {
-  margin-top: 4px;
-}
-html:not(#rx) [data-rx-codecopy] code {
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--rx-ink) 7%, transparent);
-  font: 400 0.88em var(--rx-mono);
-  letter-spacing: 0;
-}
+/* ── Code in posts moved to base.css so classic and next share it ── */
 
 /* The facts line all lowercase: category, place, link, joined. */
 [data-testid='UserProfileHeader_Items'],
@@ -2440,7 +2403,7 @@ html:not(#rx) [data-rx-codecopy] code {
 }
 
 /* Small cards: the source says where it goes, like large ones ("domain ↗"). */
-html:not(#rx) article [data-rx-cardsrc]::after {
+html:not(#rx) article a[href] [data-rx-cardsrc]::after {
   content: ' ↗';
 }
 /* Video and picture sites: the small card becomes a figure. The thumbnail
@@ -5302,6 +5265,15 @@ html:not(#rx):not(#q):not(#z):not(#n) main article [data-testid='nestedQuotePrev
 html[data-theme='light']:not(#rx) body {
   background-color: var(--rx-bg) !important;
 }
+html[data-theme='light'] {
+  --rx-post-inset: var(--rx-row-px);
+}
+html[data-theme='light']:not(#rx) main article[data-testid='tweet'] {
+  padding: var(--rx-row-py) var(--rx-post-inset) !important;
+}
+html[data-theme='light']:not(#rx) main article[data-rx-focal] [data-testid='tweetText'] {
+  max-width: var(--rx-measure);
+}
 html[data-theme='light'] .r-14lw9ot {
   background-color: var(--rx-bg);
 }
@@ -5322,10 +5294,8 @@ html[data-theme='light'] .r-1xki9v7 { fill: var(--rx-ink-3); }
 html[data-theme='light'] .r-1a6usv1 { fill: var(--rx-ink); }
 
 /* A translation on an opened post is set at the opened post's size. */
-html:not(#rx) article[data-rx-focal] > div > div > div > div > [data-rx-trbox] > [data-rx-trbody],
 html:not(#rx) article[data-rx-focal] [data-rx-trbox]:not([data-rx-quote] *) > [data-rx-trbody] {
   font-size: calc(var(--rx-read-size) + 2px);
-  line-height: calc(var(--rx-read-lh) + 3px);
 }
 
 /* Explore tabs: X first sets every row 100px apart on a guess, then measures
@@ -6407,22 +6377,28 @@ html[data-rx-route='settings']:not(#rx) section[aria-label='Section details'] a[
 
 /* ── A window between 1000 and 1111px wide ──
  * The rail is 176px wide and starts 28px in; the column is centered. Below
- * 1112px the centered column's left edge comes inside the rail's right
- * edge (by 24px at 1000px: "ctrl k" sat on top of the page). In that
- * range the column stops being centered and starts 32px right of the rail,
- * which is exactly where it is at 1112px, so nothing jumps as the window
- * is resized. The wide pages (chat, settings, analytics, calls) take what
- * is left of the window. */
+ * 1112px (1052px for narrow, 1192px for wide) the centered column's left edge
+ * comes inside the rail's right edge (by 24px at 1000px: "ctrl k" sat on top
+ * of the page). In that range the column stops being centered and starts 32px
+ * right of the rail, which is exactly where it is at the threshold, so nothing
+ * jumps as the window is resized. The wide pages (chat, settings, analytics,
+ * calls) take what is left of the window. */
 @media (min-width: 1000px) and (max-width: 1051px) {
   html:not(#rx) main[role='main'] {
     align-items: flex-start !important;
     padding-left: 236px !important;
+  }
+  html:not(#rx) main[role='main'] > div {
+    width: min(var(--rx-col-w, 640px), calc(100vw - 252px)) !important;
   }
 }
 @media (min-width: 1052px) and (max-width: 1111px) {
   html:not([data-rx-width='narrow']):not(#rx) main[role='main'] {
     align-items: flex-start !important;
     padding-left: 236px !important;
+  }
+  html:not([data-rx-width='narrow']):not(#rx) main[role='main'] > div {
+    width: min(var(--rx-col-w, 640px), calc(100vw - 252px)) !important;
   }
 }
 @media (min-width: 1000px) and (max-width: 1111px) {
@@ -6437,6 +6413,15 @@ html[data-rx-route='settings']:not(#rx) section[aria-label='Section details'] a[
   html[data-rx-wide]:not(#rx):not(#q) main[role='main'] > div {
     width: calc(100vw - 252px) !important;
     margin-left: 0 !important;
+  }
+}
+@media (min-width: 1112px) and (max-width: 1191px) {
+  html[data-rx-width='wide']:not(#rx) main[role='main'] {
+    align-items: flex-start !important;
+    padding-left: 236px !important;
+  }
+  html[data-rx-width='wide']:not(#rx) main[role='main'] > div {
+    width: min(var(--rx-col-w, 640px), calc(100vw - 252px)) !important;
   }
 }
 
@@ -6535,7 +6520,7 @@ html[data-rx-links='card']:not(#rx) article [data-testid='card.layoutLarge.media
   letter-spacing: 0.04em;
   color: var(--rx-ink-3) !important;
 }
-html[data-rx-links='card']:not(#rx) article [data-testid='card.wrapper']:not([data-rx-videocard]) [data-rx-cardsrc]::after {
+html[data-rx-links='card']:not(#rx) article [data-testid='card.wrapper']:not([data-rx-videocard]) a[href] [data-rx-cardsrc]::after {
   content: '↗';
   font: 400 12px/16px var(--rx-sys);
   letter-spacing: 0;
@@ -6598,4 +6583,13 @@ html[data-rx-links='card']:not(#rx) article [data-testid='card.layoutLarge.media
   inset-inline-end: 16px;
   font: 400 12px/16px var(--rx-sys);
   color: var(--rx-ink-3);
+}
+
+/* A player that has a separate external link needs only one source label. */
+html:not(#rx):not(#card) article [data-testid='card.wrapper']:has(+ a[data-rx-card-link]) [data-rx-cardsrc] {
+  display: none !important;
+}
+html:not(#rx):not(#card) article [data-testid='card.layoutLarge.media'] a[data-rx-card-has-source]::before,
+html:not(#rx):not(#card) article [data-testid='card.layoutLarge.media'] a[data-rx-card-has-source] > [data-rx-carddesc]::after {
+  content: none;
 }

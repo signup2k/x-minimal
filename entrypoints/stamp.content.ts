@@ -4,9 +4,8 @@
 // time the browser first styles it. X builds a post and measures it in one
 // go, before any observer can run, so a stamp added by the observer came one
 // style pass late: every post was styled twice. Here the stamp is written in
-// the same call that writes data-testid or role. It reads nothing but the
-// list of names the content script leaves on <html>, and changes nothing else
-// (one exception, for inline event handlers, is explained where it is made).
+// the same call that writes data-testid or role. Two on-demand lookups below
+// also read X's post data for details missing from the rendered markup.
 export default defineContentScript({
   matches: ['https://x.com/*', 'https://twitter.com/*', 'https://pro.x.com/*'],
   runAt: 'document_start',
@@ -37,25 +36,58 @@ export default defineContentScript({
       return out;
     };
     const set = Element.prototype.setAttribute;
-    // One question the content script cannot answer from the page: is this
-    // quoted text a long post cut short? X's own data on the element says so
-    // (note_tweet.is_expandable). Read on request, one element at a time;
-    // the only thing written is a mark on that element.
+    type Card = { url?: string };
+    type Tweet = {
+      note_tweet?: { is_expandable?: boolean };
+      entities?: { urls?: { url: string; expanded_url?: string }[] };
+      card?: Card;
+    };
+    type Fiber = { return?: Fiber; memoizedProps?: { tweet?: Tweet; card?: Card } };
+    function* postProps(el: Element) {
+      const key = Object.keys(el).find((k) => k.startsWith('__reactFiber'));
+      let f = key ? (el as unknown as Record<string, Fiber>)[key] : undefined;
+      for (let i = 0; i < 45 && f; i++, f = f.return) {
+        if (f.memoizedProps) yield f.memoizedProps;
+      }
+    }
+    // Is this quoted text a long post cut short?
     document.addEventListener(
       'rx:long',
       (e) => {
         try {
           const el = e.target as Element;
-          const key = Object.keys(el).find((k) => k.startsWith('__reactFiber'));
-          let f = key ? (el as unknown as Record<string, { return?: unknown; memoizedProps?: Record<string, unknown> }>)[key] : undefined;
-          for (let i = 0; i < 45 && f; i++, f = f.return as typeof f) {
-            const t = f.memoizedProps?.tweet as { note_tweet?: { is_expandable?: boolean } } | undefined;
+          for (const { tweet: t } of postProps(el)) {
             if (!t || typeof t !== 'object') continue;
             if (t.note_tweet?.is_expandable) set.call(el, 'data-rx-longq', '');
             break;
           }
         } catch {
           /* never in X's way */
+        }
+      },
+      true,
+    );
+    // X renders a player as a button, then an iframe, with no outbound
+    // anchor. Match the card's URL to its own post, even inside a quote.
+    document.addEventListener(
+      'rx:card-url',
+      (e) => {
+        const el = e.target;
+        if (!(el instanceof Element) || !el.matches('[data-testid="card.wrapper"]')) return;
+        el.removeAttribute('data-rx-card-url');
+        try {
+          let url: string | undefined;
+          for (const { card, tweet } of postProps(el)) {
+            url ??= card?.url;
+            if (!tweet || typeof tweet !== 'object') continue;
+            url ??= tweet.card?.url;
+            const match = url && tweet.entities?.urls?.find((link) => link.url === url);
+            if (match && match.expanded_url) url = match.expanded_url;
+            break;
+          }
+          if (typeof url === 'string' && /^https?:\/\//i.test(url)) set.call(el, 'data-rx-card-url', url);
+        } catch {
+          /* Leave X's player alone if the card shape changes. */
         }
       },
       true,

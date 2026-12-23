@@ -13,7 +13,7 @@ html[data-rx-app='next']:not([data-rx-route='chat']) [data-rx-wrap] {
 
 html[data-rx-app='next']:not([data-rx-route='chat']) main {
   width: 100% !important;
-  max-width: 640px !important;
+  max-width: var(--rx-col-w, 640px) !important;
   margin-inline: auto !important;
   border-inline: 0 !important;
   padding-bottom: 30vh;
@@ -28,6 +28,17 @@ html[data-rx-app='next']:not([data-rx-route='chat']) main {
   html[data-rx-app='next']:not([data-rx-width='narrow']):not([data-rx-route='chat']):not([data-rx-route='settings']):not([data-rx-wide]) main {
     max-width: min(var(--rx-col-w, 640px), calc(100vw - 252px)) !important;
     margin-inline: 236px 16px !important;
+  }
+}
+@media (min-width: 1112px) and (max-width: 1191px) {
+  html[data-rx-app='next'][data-rx-width='wide']:not([data-rx-route='chat']):not([data-rx-route='settings']):not([data-rx-wide]) main {
+    max-width: min(var(--rx-col-w, 640px), calc(100vw - 252px)) !important;
+    margin-inline: 236px 16px !important;
+  }
+}
+@media (min-width: 1000px) {
+  html[data-rx-app='next']:not([data-rx-route='chat']):not([data-rx-route='settings']):not([data-rx-wide]) main {
+    box-shadow: -1px 0 var(--rx-line-2), 1px 0 var(--rx-line-2);
   }
 }
 
@@ -79,24 +90,30 @@ html[data-rx-app='next'] a.x-button:not([aria-label]) {
   letter-spacing: -0.003em;
 }
 
-html[data-rx-app='next'] [data-navigation-stop].border-b {
+html[data-rx-app='next'] [data-navigation-stop]:is(.border-b, [data-rx-focal-row]) {
   border-bottom-color: transparent !important;
   position: relative;
 }
 
-html[data-rx-app='next'] [data-navigation-stop].border-b::after {
+html[data-rx-app='next'] [data-navigation-stop]:is(.border-b, [data-rx-focal-row])::after {
   content: '';
   position: absolute;
-  left: calc(var(--rx-row-px) + 40px);
-  right: var(--rx-row-px);
+  inset-inline: calc(var(--rx-row-px) + 40px) var(--rx-row-px);
   bottom: 0;
   height: 1px;
-  background: var(--rx-line);
+  background: var(--rx-line-2);
   pointer-events: none;
 }
 
-html[data-rx-app='next'][data-rx-avatars='off'] [data-navigation-stop].border-b::after {
-  left: var(--rx-row-px);
+html[data-rx-app='next'][data-rx-avatars='off'] [data-navigation-stop].border-b::after,
+html[data-rx-app='next'] [data-navigation-stop][data-rx-focal-row]::after {
+  inset-inline-start: var(--rx-row-px);
+}
+html[data-rx-app='next'] [data-navigation-stop][data-rx-focal-row]::after {
+  background-color: var(--rx-section-line);
+}
+html[data-rx-app='next'] [data-rx-focal-row] {
+  background-color: var(--rx-focal-bg) !important;
 }
 
 html[data-rx-app='next'] article[data-rx-pinned] > .text-subtext2.text-secondary:first-child span:last-child::before {
@@ -158,8 +175,8 @@ main [class*='bg-primary/80'] {
   -webkit-backdrop-filter: var(--rx-glass-filter);
 }
 main .sticky :is(h2.text-headline2, .text-headline2.font-extrabold) {
-  font-family: var(--rx-sans) !important;
-  font-weight: 600 !important;
+  font-family: var(--rx-heading) !important;
+  font-weight: var(--rx-heading-weight) !important;
   font-size: 18px !important;
   line-height: 24px !important;
   letter-spacing: -0.018em;
@@ -248,6 +265,10 @@ article [dir='auto'].whitespace-pre-wrap {
   letter-spacing: var(--rx-read-track);
   color: var(--rx-ink);
   margin-top: 2px;
+}
+html[data-theme='light'] article [dir='auto'].whitespace-pre-wrap {
+  max-width: var(--rx-measure);
+  text-wrap: pretty;
 }
 article :is(.rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl) {
   border-radius: 10px !important;
@@ -368,6 +389,10 @@ html[data-rx-face='mono'] [data-rx-focal] [dir='auto'].whitespace-pre-wrap {
   font-family: var(--rx-mono);
   font-size: 18px !important;
   line-height: 29px !important;
+}
+html[data-theme='light'] [data-rx-focal] [dir='auto'].whitespace-pre-wrap {
+  font-size: calc(var(--rx-read-size) + 2px) !important;
+  line-height: calc(var(--rx-read-lh) + 3px) !important;
 }
 [data-rx-focal] .font-bold.text-primary {
   font-weight: 560 !important;
@@ -549,12 +574,12 @@ article [data-navigation-stop]:has(> article):hover {
 article article > div.p-3 {
   padding: 0 !important;
 }
-article article .x-link:has(img) {
+article article .flex-col.gap-1 > .flex.items-center.gap-1:first-child > .x-link:has(img) {
   width: 16px !important;
   height: 16px !important;
 }
-article article .x-link:has(img) img,
-article article .x-link:has(img) > * {
+article article .flex-col.gap-1 > .flex.items-center.gap-1:first-child > .x-link:has(img) img,
+article article .flex-col.gap-1 > .flex.items-center.gap-1:first-child > .x-link:has(img) > * {
   width: 16px !important;
   height: 16px !important;
 }

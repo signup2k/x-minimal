@@ -1,4 +1,4 @@
-import { CHOICES, DEFAULTS, type Settings } from '../../lib/settings';
+import { CHOICES, DEFAULTS, normalizeMuteTerm, type Settings } from '../../lib/settings';
 
 // The build's version, for the palette's last line.
 const VERSION = (() => {
@@ -16,6 +16,13 @@ const VERSION = (() => {
 
 type Counts = { notifications: string; chat: string; me: string };
 export type Person = { handle: string; name: string; avatar: string; verified: boolean; note: string };
+export type ThreadState = {
+  op: string;
+  opReplies: number;
+  otherReplies: number;
+  focused: boolean;
+  canCopy: boolean;
+};
 type Deps = {
   settings: () => Settings;
   save: (s: Partial<Settings>) => void;
@@ -24,6 +31,14 @@ type Deps = {
   search: (q: string) => void;
   people: (q: string) => Promise<Person[]>;
   reveal: () => void;
+  toggleThread: () => void;
+  copyPost: (mode: 'markdown' | 'thread' | 'link') => Promise<void>;
+  threadState: () => ThreadState;
+  scrollTop: () => void;
+  muteWord: (raw: string) => void;
+  unmuteWord: (term: string) => void;
+  clearMuted: () => void;
+  isDark: () => boolean;
   counts: () => Counts;
   capture: (mode: 'copy' | 'send' | 'report') => Promise<string>;
   check: () => Promise<string>;
@@ -34,7 +49,9 @@ type Deps = {
 export type Ui = {
   update: (s: Settings) => void;
   route: (path: string, route: string) => void;
-  aside: (n: { grok: number; emoji: number }, shown: boolean) => void;
+  aside: (n: { grok: number; emoji: number; muted: number }, shown: boolean) => void;
+  thread: (state: ThreadState) => void;
+  scrolledFar: (on: boolean) => void;
   modal: (open: boolean) => void;
   railRight: () => number;
   toast: (msg: string, action?: { label: string; run: () => void }) => void;
@@ -66,10 +83,11 @@ const VERIFIED =
   'M22.25 12c0-1.43-.88-2.67-2.19-3.34.46-1.39.2-2.9-.81-3.91s-2.52-1.27-3.91-.81c-.66-1.31-1.91-2.19-3.34-2.19s-2.67.88-3.33 2.19c-1.4-.46-2.91-.2-3.92.81s-1.26 2.52-.8 3.91c-1.31.67-2.2 1.91-2.2 3.34s.89 2.67 2.2 3.34c-.46 1.39-.21 2.9.8 3.91s2.52 1.26 3.91.81c.67 1.31 1.91 2.19 3.34 2.19s2.68-.88 3.34-2.19c1.39.45 2.9.2 3.91-.81s1.27-2.52.81-3.91c1.31-.67 2.19-1.91 2.19-3.34zm-11.71 4.2L6.8 12.46l1.41-1.42 2.26 2.26 4.8-5.23 1.47 1.36-6.2 6.77z';
 const TUNE: Tune[] = [
   { section: 'look', key: 'ground', label: 'theme', options: CHOICES.ground, show: { ink: 'dark', paper: 'light' }, note: 'dark or light; auto follows your system' },
-  { section: 'look', key: 'face', label: 'post font', options: CHOICES.face, show: { x: 'x default' }, note: 'your system’s sans, its mono, or x’s own font' },
+  { section: 'look', key: 'face', label: 'post font', options: CHOICES.face, show: { x: 'x default' }, note: 'auto uses serif in light mode and sans in dark mode' },
   { section: 'look', key: 'readSize', label: 'post text size', options: CHOICES.readSize, note: 'in px' },
+  { section: 'look', key: 'width', label: 'reading width', options: CHOICES.width, note: 'narrow (580px), standard (640px), or wide (720px)' },
   { section: 'look', key: 'system', label: 'details font', options: CHOICES.system, note: 'handles, times, counts, tabs and menus' },
-  { section: 'look', key: 'case', label: 'labels', options: CHOICES.case, show: { lower: 'lowercase', x: 'as x writes' }, note: 'menus, tabs and buttons; names and posts never change' },
+  { section: 'look', key: 'case', label: 'letter case', options: CHOICES.case, show: { lower: 'lowercase', x: 'as x writes' }, note: 'menus, tabs, buttons and all-caps posts' },
   { section: 'look', key: 'density', label: 'spacing', options: CHOICES.density, note: 'room between posts' },
 
   { section: 'posts', key: 'counts', label: 'counts in the feed', options: CHOICES.counts, show: { hover: 'on hover', on: 'always' }, note: 'reply, repost and like numbers under posts' },
@@ -118,6 +136,8 @@ export function mountUi(d: Deps): Ui {
       <a href="#" data-act="write">write <kbd>n</kbd></a>
       <a href="#" data-act="search">search <kbd>/</kbd></a>
       <a href="#" data-act="tune">tune <kbd>${navigator.platform.includes('Mac') ? '⌘' : 'ctrl '}k</kbd></a>
+      <a href="#" class="top" data-act="top" hidden>top <kbd>↑</kbd></a>
+      <div class="ctx" hidden></div>
       <div class="aside" hidden></div>
     </nav>
     <div class="toast" hidden></div>
@@ -135,6 +155,8 @@ export function mountUi(d: Deps): Ui {
   const rail = $<HTMLElement>('.rail');
   const items = $<HTMLElement>('.items');
   const crumb = $<HTMLElement>('.crumb');
+  const topEl = $<HTMLElement>('.rail .top');
+  const ctxEl = $<HTMLElement>('.ctx');
   const asideEl = $<HTMLElement>('.aside');
   const scrim = $<HTMLElement>('.scrim');
   const input = $<HTMLInputElement>('input');
@@ -176,6 +198,8 @@ export function mountUi(d: Deps): Ui {
   for (const t of ['keydown', 'keyup', 'keypress'] as const) root.addEventListener(t, (e) => e.stopPropagation());
 
   let path = location.pathname;
+  let routeName = '';
+  let lastThread: ThreadState = { op: '', opReplies: 0, otherReplies: 0, focused: false, canCopy: false };
 
   function nav(): { label: string; path: string; count?: string; also?: RegExp }[] {
     const c = d.counts();
@@ -221,20 +245,56 @@ export function mountUi(d: Deps): Ui {
     const a = (e.target as Element).closest('a');
     if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
     e.preventDefault();
-    if (a.dataset.go) d.go(a.dataset.go);
-    else if (a.dataset.act === 'write') d.write();
+    if (a.dataset.go) {
+      if ((a.classList.contains('on') || (a.classList.contains('mark') && path === '/home')) && window.scrollY > 80) d.scrollTop();
+      else d.go(a.dataset.go);
+    } else if (a.dataset.act === 'write') d.write();
     else if (a.dataset.act === 'search') open('');
     else if (a.dataset.act === 'tune') open('', 'tune');
+    else if (a.dataset.act === 'top') d.scrollTop();
+  });
+  ctxEl.addEventListener('click', (e) => {
+    const btn = (e.target as Element).closest<HTMLElement>('button');
+    if (!btn) return;
+    if (btn.dataset.act === 'thread') d.toggleThread();
+    else if (btn.dataset.copy) void d.copyPost(btn.dataset.copy as 'markdown' | 'thread' | 'link');
   });
   asideEl.addEventListener('click', (e) => {
     if ((e.target as Element).closest('button')) d.reveal();
-    asideEl.querySelector('button')!.textContent = document.documentElement.hasAttribute('data-rx-reveal') ? 'hide' : 'show';
+    const b = asideEl.querySelector('button');
+    if (b) b.textContent = document.documentElement.hasAttribute('data-rx-reveal') ? 'hide' : 'show';
   });
+
+  function drawCtx() {
+    if (routeName !== 'status' || !lastThread.canCopy) {
+      ctxEl.hidden = true;
+      return;
+    }
+    const lines: string[] = [];
+    if (lastThread.otherReplies > 0) {
+      const sub = lastThread.focused
+        ? `${lastThread.otherReplies} ${lastThread.otherReplies === 1 ? 'reply' : 'replies'} hidden`
+        : lastThread.opReplies > 0
+          ? `${lastThread.opReplies + 1} by @${esc(lastThread.op)}`
+          : `${lastThread.otherReplies} ${lastThread.otherReplies === 1 ? 'reply' : 'replies'}`;
+      lines.push(
+        `<div class="ctx-group"><span>thread</span><span>${sub}</span><button type="button" data-act="thread">${lastThread.focused ? 'show all' : 'author only'}</button></div>`,
+      );
+    }
+    const copyBtns = [
+      `<button type="button" data-copy="markdown">md</button>`,
+      ...(lastThread.opReplies > 0 ? [`<button type="button" data-copy="thread">thread</button>`] : []),
+      `<button type="button" data-copy="link">link</button>`,
+    ];
+    lines.push(`<div class="ctx-group"><span>copy</span><span class="ctx-links">${copyBtns.join(' · ')}</span></div>`);
+    ctxEl.innerHTML = lines.join('');
+    ctxEl.hidden = false;
+  }
 
   // ── Palette ────────────────────────────────────────────────────────────────
   let sel = 0;
   let shown: Cmd[] = [];
-  let tuneOnly = false;
+  let mode: 'all' | 'tune' | 'muted' = 'all';
   // People matching what is typed, from X's own lookup. They arrive a beat
   // after the local matches; the last answer stays up until the next lands,
   // so the list never empties and refills between keystrokes.
@@ -245,7 +305,7 @@ export function mountUi(d: Deps): Ui {
   function askPeople() {
     clearTimeout(peopleTimer);
     const q = who(input.value);
-    if (tuneOnly || !q) {
+    if (mode !== 'all' || !q || /^(mute|unmute)\s+/i.test(input.value.trim())) {
       people = [];
       return;
     }
@@ -261,14 +321,87 @@ export function mountUi(d: Deps): Ui {
 
   function commands(q: string): Cmd[] {
     const s = d.settings();
+    if (mode === 'muted') {
+      const term = normalizeMuteTerm(q);
+      const out: Cmd[] = [];
+      if (term) {
+        const exists = s.muted.includes(term);
+        out.push({
+          group: 'do',
+          label: exists ? `unmute “${term}”` : `mute “${term}”`,
+          hint: '↵',
+          run: () => {
+            if (exists) d.unmuteWord(term);
+            else d.muteWord(term);
+            open('', 'muted');
+          },
+        });
+      }
+      const list = term ? s.muted.filter((w) => w.includes(term)) : s.muted;
+      for (const w of list) {
+        out.push({
+          group: 'tune',
+          section: 'muted words',
+          label: w,
+          hint: 'remove',
+          run: () => {
+            d.unmuteWord(w);
+            open('', 'muted');
+          },
+        });
+      }
+      if (!list.length && !term) {
+        out.push({
+          group: 'tune',
+          section: 'muted words',
+          label: 'no muted words yet',
+          note: 'type a word, #hashtag, or @handle above and press enter',
+        });
+      }
+      out.push({ group: 'go', label: 'back to tune', hint: '⌫', run: () => open('', 'tune') });
+      return out;
+    }
     const go: Cmd[] = nav().map((n) => ({
       group: 'go',
       label: n.label,
       hint: n.count ? n.count : n.path,
       run: () => d.go(n.path),
     }));
+    const ts = d.threadState();
+    const darkNow = d.isDark();
     const act: Cmd[] = [
       { group: 'do', label: 'write a post', hint: 'n', run: d.write },
+      ...(routeName === 'status' && ts.otherReplies > 0
+        ? [{
+            group: 'do' as const,
+            label: ts.focused ? 'show all replies' : 'focus author thread',
+            note: ts.focused ? `${ts.otherReplies} hidden` : `hide ${ts.otherReplies} non-author ${ts.otherReplies === 1 ? 'reply' : 'replies'}`,
+            hint: ts.focused ? 'all' : 'author',
+            run: d.toggleThread,
+          }]
+        : []),
+      ...(ts.canCopy
+        ? [
+            { group: 'do' as const, label: 'copy post as markdown', hint: 'md', run: () => void d.copyPost('markdown') },
+            ...(routeName === 'status' && ts.opReplies > 0
+              ? [{ group: 'do' as const, label: 'copy thread as markdown', hint: `${ts.opReplies + 1} posts`, run: () => void d.copyPost('thread') }]
+              : []),
+            { group: 'do' as const, label: 'copy clean link', hint: 'no tracking', run: () => void d.copyPost('link') },
+          ]
+        : []),
+      ...(window.scrollY > 300 ? [{ group: 'do' as const, label: 'scroll to top', hint: '↑', run: d.scrollTop }] : []),
+      {
+        group: 'do',
+        label: darkNow ? 'switch to light' : 'switch to dark',
+        hint: darkNow ? 'paper' : 'ink',
+        run: () => d.save({ ground: darkNow ? 'paper' : 'ink' }),
+      },
+      {
+        group: 'do',
+        label: 'manage muted words',
+        hint: s.muted.length ? `${s.muted.length} muted` : 'none',
+        run: () => open('', 'muted'),
+      },
     ];
     // Tools for fixing x–minimal itself: last, under everything you'd use.
     const debug: Cmd[] = [
@@ -285,14 +418,38 @@ export function mountUi(d: Deps): Ui {
       { group: 'debug', label: 'copy a report', note: 'the same outline, only copied, to send another way', run: () => void d.capture('report').then(toast, (e) => toast(`report failed: ${e}`)) },
     ];
     const tune: Cmd[] = TUNE.map((t) => ({ group: 'tune', label: t.label, key: t.key, options: t.options, note: t.note, section: t.section, show: t.show }));
+    const mutedIdx = tune.findIndex((t) => t.key === 'boosted');
+    tune.splice(mutedIdx >= 0 ? mutedIdx + 1 : tune.length, 0, {
+      group: 'tune',
+      section: 'posts',
+      label: 'muted words',
+      note: s.muted.length ? s.muted.slice(0, 4).join(' · ') + (s.muted.length > 4 ? ` · +${s.muted.length - 4}` : '') : 'quietly fold posts matching local keywords, #tags or @handles',
+      hint: s.muted.length ? `${s.muted.length} muted` : 'edit',
+      run: () => open('', 'muted'),
+    });
     if (!__DEV__) debug.splice(0, debug.length - 3); // a release keeps the three report tools: nothing personal is copied by them
     const all = [...go, ...act, ...tune, ...debug];
     const query = q.trim().toLowerCase();
     // Opened from "tune" in the rail: the settings alone, until you type.
-    if (!query && tuneOnly) return [...tune, ...debug];
+    if (!query && mode === 'tune') return [...tune, ...debug];
     if (!query) return s.enabled ? all : [...tune.filter((t) => t.key === 'enabled'), ...go, ...act, ...tune.filter((t) => t.key !== 'enabled'), ...debug];
+    // Quick mute directly from the palette: "mute crypto", "unmute crypto".
+    const muteMatch = query.match(/^(mute|unmute)\s+(.+)$/);
+    if (muteMatch && mode === 'all') {
+      const verb = muteMatch[1]!;
+      const term = normalizeMuteTerm(muteMatch[2]!);
+      if (term) {
+        return [{
+          group: 'do',
+          label: verb === 'unmute' ? `unmute “${term}”` : `mute “${term}”`,
+          note: verb === 'unmute' ? 'restore posts matching this term' : 'quietly fold matching posts on this browser',
+          hint: '↵',
+          run: () => (verb === 'unmute' ? d.unmuteWord(term) : d.muteWord(term)),
+        }];
+      }
+    }
     const hits = all.filter((c) => c.label.includes(query) || c.group.startsWith(query) || !!c.section?.startsWith(query) || !!c.note?.includes(query) || !!c.options?.some((o) => (c.show?.[o] ?? o) === query));
-    if (tuneOnly) return hits.filter((c) => c.group === 'tune' || c.group === 'debug');
+    if (mode === 'tune') return hits.filter((c) => c.group === 'tune' || c.group === 'debug');
     // People sit after the places and actions that match and before the
     // settings; "@…" asks for people alone.
     const folk: Cmd[] = (query === 'tune' ? [] : people).map((p) => ({ group: 'people', label: p.name, hint: p.note, person: p, run: () => d.go(`/${p.handle}`) }));
@@ -331,18 +488,21 @@ export function mountUi(d: Deps): Ui {
   let litSec = '';
   let secHold = 0;
   function drawFixed() {
-    const bare = tuneOnly && !input.value.trim();
+    const bare = mode === 'tune' && !input.value.trim();
     secs.hidden = !bare;
-    keys.hidden = !tuneOnly;
+    keys.hidden = mode === 'all';
     if (bare) {
       const names = [...new Set(TUNE.map((x) => x.section))];
       if (!names.includes(litSec)) litSec = names[0]!;
       secs.innerHTML = names.map((n) => `<span data-sec="${n}" class="${n === litSec ? 'on' : ''}">${n}</span>`).join('');
     }
-    if (tuneOnly) {
+    if (mode === 'tune') {
       const s = d.settings();
       const n = TUNE.filter((x) => s[x.key] !== DEFAULTS[x.key]).length;
-      keys.innerHTML = `<span>↑↓ move · ←→ change · esc close</span>${n ? `<u data-resetall>${armed ? `reset ${n} ${n === 1 ? 'setting' : 'settings'}?` : 'reset all'}</u>` : ''}`;
+      keys.innerHTML = `<span>↑↓ move · ←→/tab change · esc close</span>${n ? `<u data-resetall>${armed ? `reset ${n} ${n === 1 ? 'setting' : 'settings'}?` : 'reset all'}</u>` : ''}`;
+    } else if (mode === 'muted') {
+      const n = d.settings().muted.length;
+      keys.innerHTML = `<span>type + ↵ mute · ⌫ back · esc close</span>${n ? `<u data-clearmuted>${armed ? `clear ${n} muted?` : 'clear all'}</u>` : ''}`;
     }
   }
   const secTop = (g: HTMLElement) => g.offsetTop - list.offsetTop;
@@ -368,7 +528,20 @@ export function mountUi(d: Deps): Ui {
     for (const el of secs.children) el.classList.toggle('on', (el as HTMLElement).dataset.sec === cur);
   }, { passive: true });
   keys.addEventListener('click', (e) => {
-    if (!(e.target as Element).closest('[data-resetall]')) return;
+    const el = e.target as Element;
+    if (el.closest('[data-clearmuted]')) {
+      if (!armed) {
+        armed = true;
+        drawFixed();
+        return;
+      }
+      armed = false;
+      d.clearMuted();
+      drawList();
+      input.focus();
+      return;
+    }
+    if (!el.closest('[data-resetall]')) return;
     if (!armed) {
       armed = true;
       drawFixed();
@@ -414,19 +587,24 @@ export function mountUi(d: Deps): Ui {
       .join('');
     // The foot, under everything. Tune carries the colophon (which build, who made it); the palette, opened
     // many times a day, carries only the mark, which opens tune.
-    const about = tuneOnly || input.value.trim().toLowerCase() === 'tune';
+    const about = mode === 'tune' || input.value.trim().toLowerCase() === 'tune';
     list.insertAdjacentHTML('beforeend', about
       ? `<div class="foot"><span>x–minimal ${VERSION}</span><a href="/codycollier" data-foot>made by @codycollier</a></div>`
       : `<div class="foot"><button class="logo" data-tune aria-label="x–minimal: open tune" title="x–minimal">${MARK}</button></div>`);
     list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
   }
 
-  function open(q: string, focus?: 'tune') {
+  function open(q: string, focus?: 'tune' | 'muted') {
     scrim.hidden = false;
     input.value = q;
-    input.placeholder = focus === 'tune' ? 'type to find a setting…' : 'go to, search, write, tune…';
-    tuneOnly = focus === 'tune';
-    pal.classList.toggle('tune', tuneOnly);
+    mode = focus ?? 'all';
+    input.placeholder =
+      mode === 'tune'
+        ? 'type to find a setting…'
+        : mode === 'muted'
+          ? 'type a word, #tag, or @handle to mute…'
+          : 'go to, search, mute …, copy, tune…';
+    pal.classList.toggle('tune', mode === 'tune');
     scrim.classList.remove('peek');
     armed = false;
     litSec = '';
@@ -434,6 +612,7 @@ export function mountUi(d: Deps): Ui {
     people = [];
     askPeople();
     drawList();
+    input.focus();
     requestAnimationFrame(() => input.focus());
   }
   function close() {
@@ -449,18 +628,19 @@ export function mountUi(d: Deps): Ui {
   input.addEventListener('keydown', (e) => {
     const c = shown[sel];
     if (e.key === 'Escape') close();
-    else if (e.key === 'ArrowDown') sel = Math.min(sel + 1, shown.length - 1);
-    else if (e.key === 'ArrowUp') sel = Math.max(sel - 1, 0);
-    else if (c?.options && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) step(c, e.key === 'ArrowRight' ? 1 : -1);
+    else if (e.key === 'Backspace' && !input.value && mode === 'muted') open('', 'tune');
+    else if (e.key === 'ArrowDown' || (e.key === 'Tab' && !c?.options && !e.shiftKey)) sel = Math.min(sel + 1, shown.length - 1);
+    else if (e.key === 'ArrowUp' || (e.key === 'Tab' && !c?.options && e.shiftKey)) sel = Math.max(sel - 1, 0);
+    else if (c?.options && (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Tab')) step(c, e.key === 'ArrowLeft' || (e.key === 'Tab' && e.shiftKey) ? -1 : 1);
     else if (e.key === 'Enter' && c) {
       if (c.options) step(c, 1);
-      else {
+      else if (c.run) {
         close();
-        c.run?.();
+        c.run();
       }
     } else return;
     e.preventDefault();
-    drawList();
+    if (!scrim.hidden) drawList();
   });
   // The pointer moves the selection, as the arrow keys do: the row under it
   // is the lit one, so a click always lands on what is highlighted.
@@ -492,9 +672,9 @@ export function mountUi(d: Deps): Ui {
     const opt = t.closest<HTMLElement>('[data-opt]')?.dataset.opt;
     if (c.options && t.closest('[data-reset]')) set(c, defVal(c));
     else if (c.options) opt ? set(c, opt) : step(c, 1);
-    else {
+    else if (c.run) {
       close();
-      c.run?.();
+      c.run();
     }
   });
   scrim.addEventListener('mousedown', (e) => {
@@ -529,12 +709,15 @@ export function mountUi(d: Deps): Ui {
     },
     route(p, route) {
       path = p;
+      routeName = route;
       host.dataset.route = route;
       const segs = p.split('/').filter(Boolean);
       crumb.textContent =
         route === 'status' ? `/ ${segs[0]} / post` : route === 'profile' ? `/ ${segs.join(' / ')}` : `/ ${segs[0] === 'i' ? segs[1] ?? '' : segs[0] ?? 'home'}`;
       asideEl.hidden = true;
+      ctxEl.hidden = true;
       drawRail();
+      drawCtx();
     },
     modal(open) {
       host.toggleAttribute('data-modal', open);
@@ -546,8 +729,16 @@ export function mountUi(d: Deps): Ui {
     scrolling(on) {
       host.toggleAttribute('data-scrolling', on);
     },
+    scrolledFar(on) {
+      topEl.hidden = !on;
+    },
+    thread(state) {
+      lastThread = state;
+      drawCtx();
+      if (!scrim.hidden) drawList();
+    },
     aside(n, isShown) {
-      const parts = [n.grok && `${n.grok} @grok`, n.emoji && `${n.emoji} emoji-only`].filter(Boolean);
+      const parts = [n.grok && `${n.grok} @grok`, n.emoji && `${n.emoji} emoji-only`, n.muted && `${n.muted} muted`].filter(Boolean);
       asideEl.hidden = !parts.length;
       asideEl.innerHTML = `<span>set aside</span><span>${parts.join(' · ')}</span><button type="button">${isShown ? 'hide' : 'show'}</button>`;
     },
@@ -577,7 +768,7 @@ kbd { font: inherit; color: var(--rx-ink-3); }
    * row 32 + 29 / 2 = 46.5px. The row has a fixed height: with only an icon
    * in it, it shrank to the icon and sat 5px high. */
   top: 32px;
-  left: max(28px, calc(50vw - 320px - 236px));
+  left: max(28px, calc(50vw - var(--rx-col-w, 640px) / 2 - 236px));
   width: 176px;
   display: flex; flex-direction: column;
   font: 400 var(--rx-rail, 13.5px)/28px var(--rx-sys);
@@ -596,13 +787,21 @@ kbd { font: inherit; color: var(--rx-ink-3); }
 .rail .mark { justify-content: flex-start; gap: 10px; align-items: center; margin-bottom: 30px; color: var(--rx-ink); height: 29px; }
 .rail .mark .x { width: 19px; height: 19px; fill: currentColor; flex: none; }
 .rail .mark .crumb { display: none; color: var(--rx-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
-.rail .gap { height: 20px; }
+.rail .gap { height: 1px; flex: none; margin-block: 9px 10px; background-color: var(--rx-line-2); }
 :host([data-route='media']) .rail, :host([data-modal]) .rail { display: none; }
 .rail { transition: opacity var(--rx-slow) var(--rx-ease); }
 .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); padding: 10px 16px; border-radius: 999px; background: var(--rx-glass, #111); backdrop-filter: var(--rx-glass-filter); -webkit-backdrop-filter: var(--rx-glass-filter); color: var(--rx-ink, #fff); border: 0; font: 400 13px/16px var(--rx-sys); box-shadow: var(--rx-shadow); animation: rise-t .22s var(--rx-ease); box-shadow: var(--rx-glass-edge), var(--rx-shadow); }
 .toast button { all: unset; cursor: pointer; color: var(--rx-ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--rx-line-2); }
 @keyframes rise-t { from { opacity: 0; transform: translate(-50%, 8px); } }
-.rail .aside { margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--rx-line); display: flex; flex-direction: column; line-height: 20px; color: var(--rx-ink-3); }
+.rail .top { color: var(--rx-ink-3); }
+.rail .top:hover { color: var(--rx-ink); }
+.rail .ctx { margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--rx-line-2); display: flex; flex-direction: column; gap: 10px; line-height: 20px; color: var(--rx-ink-3); }
+.rail .ctx-group { display: flex; flex-direction: column; }
+.rail .ctx-group > span:nth-child(2) { color: var(--rx-ink-2); }
+.rail .ctx-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 5px; color: var(--rx-ink-3); }
+.rail .ctx button { all: unset; cursor: pointer; color: var(--rx-ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--rx-line-2); width: fit-content; transition: color var(--rx-fast) var(--rx-ease); }
+.rail .ctx button:hover { text-decoration-color: var(--rx-ink); }
+.rail .aside { margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--rx-line-2); display: flex; flex-direction: column; line-height: 20px; color: var(--rx-ink-3); }
 .rail .aside span:nth-child(2) { color: var(--rx-ink-2); }
 .rail .aside button { all: unset; cursor: pointer; color: var(--rx-ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--rx-line-2); width: fit-content; }
 
